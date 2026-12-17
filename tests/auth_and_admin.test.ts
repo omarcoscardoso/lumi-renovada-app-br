@@ -22,7 +22,7 @@ describe('Segurança, Autenticação Google e Administração', () => {
       `test_auth_${Date.now()}_${Math.random().toString(36).slice(2)}.sqlite`
     );
     const db = getDatabase(tempDbPath);
-    userRepo = new SqliteUserRepository(db);
+    userRepo = new SqliteUserRepository(db, new InMemoryStorageService());
   });
 
   afterEach(() => {
@@ -577,13 +577,15 @@ describe('Segurança, Autenticação Google e Administração', () => {
 
   it('deve exigir autenticação nas rotas de IA e privilégio admin nas mutações de livros', async () => {
     const { createApiApp } = await import('../server');
+    const { SqliteTrainingRepository } = await import('../src/server/repositories/trainingRepository');
     const db = getDatabase(tempDbPath);
-    const bookRepo = new SqliteBookRepository(db);
     const storage = new InMemoryStorageService();
+    const bookRepo = new SqliteBookRepository(db, storage);
+    const trainingRepo = new SqliteTrainingRepository(db, storage);
     const extractor = new PdfExtractorService(storage);
     const conversion = new GeminiConversionService(bookRepo, extractor);
 
-    const app = createApiApp(bookRepo, storage, userRepo, conversion);
+    const app = createApiApp(bookRepo, storage, userRepo, conversion, trainingRepo);
     const server = await new Promise<any>((resolve) => {
       const s = app.listen(0, '127.0.0.1', () => resolve(s));
     });

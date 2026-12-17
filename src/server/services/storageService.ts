@@ -282,6 +282,18 @@ export class GcsStorageService implements IStorageService {
   public async syncDatabaseSnapshot(sourceLocalPath: string, immediate = false): Promise<void> {
     if (!this.bucket) return;
 
+    // Salvaguarda crítica: nunca sincronizar banco de testes ou ambiente local sem opt-in explícito
+    if (process.env.NODE_ENV === 'test' || process.env.VITEST) {
+      return;
+    }
+    const isCloudRun = Boolean(process.env.K_SERVICE);
+    if (!isCloudRun && process.env.ALLOW_LOCAL_GCS_WRITE !== 'true') {
+      console.warn(
+        '[Storage] Sincronização de library.sqlite para o GCS bloqueada em ambiente local (defina ALLOW_LOCAL_GCS_WRITE=true para permitir).'
+      );
+      return;
+    }
+
     if (this.dbSyncTimer) {
       clearTimeout(this.dbSyncTimer);
       this.dbSyncTimer = null;
@@ -546,9 +558,15 @@ let defaultStorageInstance: IStorageService | null = null;
 
 export function getStorageService(): IStorageService {
   if (!defaultStorageInstance) {
-    const isTest = process.env.NODE_ENV === 'test';
+    const isTest = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
     const driver = (process.env.STORAGE_DRIVER || '').toLowerCase();
-    if (isTest || driver === 'memory' || driver === 'local') {
+    const isCloudRun = Boolean(process.env.K_SERVICE);
+    const allowLocalGcs =
+      process.env.ALLOW_LOCAL_GCS_WRITE === 'true' ||
+      Boolean(process.env.GCS_KEY_FILE_BASE64?.trim()) ||
+      Boolean(process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim());
+
+    if (isTest || driver === 'memory' || driver === 'local' || (!isCloudRun && !allowLocalGcs && driver !== 'gcs')) {
       defaultStorageInstance = new InMemoryStorageService();
     } else {
       defaultStorageInstance = new GcsStorageService();
