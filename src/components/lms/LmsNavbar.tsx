@@ -115,25 +115,45 @@ export const LmsNavbar: React.FC<LmsNavbarProps> = ({
         {/* Center: Search Bar with Suggestions Filters (Desktop) */}
         <div className="flex-1 max-w-2xl hidden md:block">
           <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <Search
+              className={`w-5 h-5 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none ${
+                isLight ? 'text-slate-500' : 'text-slate-300'
+              }`}
+            />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder="Buscar treinamentos, livros, vídeos, temas..."
-              className={`w-full rounded-xl py-2 pl-10 pr-4 text-xs font-sans outline-none transition-all ${
+              aria-label="Buscar treinamentos, livros, vídeos ou temas"
+              className={`w-full rounded-xl py-2.5 pl-11 pr-10 min-h-[44px] text-[0.9375rem] leading-normal font-sans outline-none transition-all ${
                 isLight
-                  ? 'bg-slate-100/90 border border-slate-300 text-slate-900 placeholder-slate-500 focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 shadow-xs'
-                  : 'bg-[#171B38] border border-slate-700/70 text-white placeholder-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 shadow-inner'
+                  ? 'bg-slate-100/90 border border-slate-300 text-slate-900 placeholder-slate-500 focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/25 shadow-xs'
+                  : 'bg-[#171B38] border border-slate-700/80 text-white placeholder-slate-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-500/25 shadow-inner'
               }`}
             />
+            {searchQuery.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onSearchChange('')}
+                aria-label="Limpar busca"
+                title="Limpar busca"
+                className={`absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                  isLight
+                    ? 'text-slate-500 hover:text-slate-900 hover:bg-slate-200'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-700/80'
+                }`}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
 
           {/* Quick Filter buttons */}
-          <div className="flex items-center gap-1.5 mt-2">
+          <div className="flex flex-wrap items-center gap-2 mt-2.5">
             <span
-              className={`text-[10px] font-bold uppercase tracking-wider mr-1 ${
-                isLight ? 'text-slate-500' : 'text-slate-400'
+              className={`text-xs font-semibold tracking-wide mr-0.5 ${
+                isLight ? 'text-slate-600' : 'text-slate-300'
               }`}
             >
               Filtrar por:
@@ -144,16 +164,26 @@ export const LmsNavbar: React.FC<LmsNavbarProps> = ({
               return (
                 <button
                   key={f.id}
+                  type="button"
                   onClick={() => onSelectCategoryFilter(f.id)}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-outfit font-semibold transition-all cursor-pointer ${
+                  aria-pressed={isSelected}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 min-h-[36px] rounded-xl text-[0.8125rem] leading-none font-outfit font-semibold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
                     isSelected
-                      ? 'bg-blue-600 text-white shadow-md shadow-blue-900/50'
+                      ? 'bg-blue-600 text-white shadow-md shadow-blue-900/40'
                       : isLight
-                      ? 'bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200'
-                      : 'bg-[#171B38] text-slate-300 border border-slate-700/60 hover:bg-slate-700/60'
+                      ? 'bg-slate-100 text-slate-700 border border-slate-300/80 hover:bg-slate-200 hover:text-slate-900'
+                      : 'bg-[#171B38] text-slate-200 border border-slate-700/80 hover:bg-slate-700/70 hover:text-white'
                   }`}
                 >
-                  <Icon className="w-3 h-3 text-slate-400" />
+                  <Icon
+                    className={`w-4 h-4 shrink-0 ${
+                      isSelected
+                        ? 'text-white'
+                        : isLight
+                        ? 'text-slate-600'
+                        : 'text-slate-300'
+                    }`}
+                  />
                   <span>{f.label}</span>
                 </button>
               );
@@ -162,25 +192,25 @@ export const LmsNavbar: React.FC<LmsNavbarProps> = ({
         </div>
 
         {/* Right: Actions, Pending Tasks & User Profile */}
-        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
           {/* Mobile Search Toggle Button */}
           <button
             onClick={() => setShowMobileSearch((p) => !p)}
-            className={`p-2 rounded-xl border md:hidden transition-all cursor-pointer ${
+            className={`p-2.5 rounded-xl border md:hidden transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
               isLight
                 ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'
                 : 'bg-slate-800/80 hover:bg-slate-700/80 border-slate-700/80 text-slate-200'
             }`}
             aria-label="Buscar Treinamento"
           >
-            <Search className="w-4 h-4 text-slate-400" />
+            <Search className="w-5 h-5" />
           </button>
 
           {/* Accessible Theme Switcher Button */}
           {onChangeTheme && (
             <button
               onClick={() => onChangeTheme(isLight ? 'dark' : 'light')}
-              className={`p-2 rounded-xl border transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none ${
+              className={`p-2.5 rounded-xl border transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none ${
                 isLight
                   ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700 hover:text-slate-900 shadow-xs'
                   : 'bg-slate-800/80 hover:bg-slate-700/80 border-slate-700/80 text-slate-200 hover:text-white'
@@ -189,9 +219,9 @@ export const LmsNavbar: React.FC<LmsNavbarProps> = ({
               aria-label={isLight ? 'Mudar para Modo Escuro' : 'Mudar para Modo Claro'}
             >
               {isLight ? (
-                <Moon className="w-4 h-4 text-indigo-600" />
+                <Moon className="w-5 h-5 text-indigo-600" />
               ) : (
-                <Sun className="w-4 h-4 text-amber-300" />
+                <Sun className="w-5 h-5 text-amber-300" />
               )}
             </button>
           )}
@@ -203,7 +233,7 @@ export const LmsNavbar: React.FC<LmsNavbarProps> = ({
                 setShowPendingModal((p) => !p);
                 setShowUserDropdown(false);
               }}
-              className={`relative p-2 rounded-xl border transition-all cursor-pointer ${
+              className={`relative p-2.5 rounded-xl border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
                 isLight
                   ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700 shadow-xs'
                   : 'bg-slate-800/80 hover:bg-slate-700/80 border-slate-700/80 text-slate-200'
@@ -211,9 +241,9 @@ export const LmsNavbar: React.FC<LmsNavbarProps> = ({
               title="Minhas pendências de treinamento"
               aria-label="Minhas pendências"
             >
-              <Clock className="w-4 h-4 text-blue-500" />
+              <Clock className="w-5 h-5 text-blue-500" />
               {pendingTrainings.length > 0 && (
-                <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-amber-500 text-slate-950 font-bold text-[9px] flex items-center justify-center animate-pulse">
+                <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-full bg-amber-500 text-slate-950 font-bold text-[11px] tabular-nums flex items-center justify-center animate-pulse">
                   {pendingTrainings.length}
                 </span>
               )}
@@ -317,7 +347,7 @@ export const LmsNavbar: React.FC<LmsNavbarProps> = ({
           {/* Base de Conhecimento / Ajuda */}
           <button
             onClick={() => setShowHelpModal(true)}
-            className={`p-2 rounded-xl border transition-all cursor-pointer ${
+            className={`p-2.5 rounded-xl border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
               isLight
                 ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700 shadow-xs'
                 : 'bg-slate-800/80 hover:bg-slate-700/80 border-slate-700/80 text-slate-200'
@@ -325,7 +355,7 @@ export const LmsNavbar: React.FC<LmsNavbarProps> = ({
             title="Base de Conhecimento e Ajuda"
             aria-label="Ajuda e Informações"
           >
-            <HelpCircle className="w-4 h-4 text-blue-500" />
+            <HelpCircle className="w-5 h-5 text-blue-500" />
           </button>
 
           {/* User Profile / Login Dropdown */}
@@ -336,17 +366,17 @@ export const LmsNavbar: React.FC<LmsNavbarProps> = ({
                   setShowUserDropdown((p) => !p);
                   setShowPendingModal(false);
                 }}
-                className="flex items-center gap-2 p-1 rounded-full ring-2 ring-blue-500/40 hover:ring-blue-400 transition-all cursor-pointer"
+                className="flex items-center gap-2 p-1 rounded-full ring-2 ring-blue-500/40 hover:ring-blue-400 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                 aria-label="Perfil de Usuário"
               >
                 {user.picture ? (
                   <img
                     src={user.picture}
                     alt={user.name}
-                    className="w-7 h-7 rounded-full object-cover"
+                    className="w-8 h-8 rounded-full object-cover"
                   />
                 ) : (
-                  <div className="w-7 h-7 rounded-full bg-blue-600 text-white font-bold text-xs flex items-center justify-center">
+                  <div className="w-8 h-8 rounded-full bg-blue-600 text-white font-bold text-sm flex items-center justify-center">
                     {user.name.charAt(0).toUpperCase()}
                   </div>
                 )}
@@ -539,37 +569,64 @@ export const LmsNavbar: React.FC<LmsNavbarProps> = ({
           }`}
         >
           <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <Search
+              className={`w-5 h-5 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none ${
+                isLight ? 'text-slate-500' : 'text-slate-300'
+              }`}
+            />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder="Buscar treinamentos, temas, livros..."
+              aria-label="Buscar treinamentos, temas ou livros"
               autoFocus
-              className={`w-full rounded-xl py-2 pl-10 pr-4 text-xs font-sans outline-none ${
+              className={`w-full rounded-xl py-2.5 pl-11 pr-10 min-h-[44px] text-[0.9375rem] font-sans outline-none ${
                 isLight
                   ? 'bg-slate-100 border border-slate-300 text-slate-900 placeholder-slate-500 focus:bg-white focus:border-blue-500'
-                  : 'bg-[#171B38] border border-slate-700/80 text-white placeholder-slate-400 focus:border-blue-500'
+                  : 'bg-[#171B38] border border-slate-700/80 text-white placeholder-slate-400 focus:border-blue-400'
               }`}
             />
+            {searchQuery.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onSearchChange('')}
+                aria-label="Limpar busca"
+                className={`absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg cursor-pointer ${
+                  isLight ? 'text-slate-500 hover:text-slate-900' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
             {filterOptions.map((f) => {
               const Icon = f.icon;
               const isSelected = selectedCategoryFilter === f.id;
               return (
                 <button
                   key={f.id}
+                  type="button"
                   onClick={() => onSelectCategoryFilter(f.id)}
-                  className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-outfit font-semibold transition-all cursor-pointer ${
+                  aria-pressed={isSelected}
+                  className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-1.5 min-h-[36px] rounded-xl text-[0.8125rem] font-outfit font-semibold transition-all cursor-pointer ${
                     isSelected
                       ? 'bg-blue-600 text-white shadow-sm'
                       : isLight
-                      ? 'bg-slate-100 text-slate-700 border border-slate-200'
-                      : 'bg-[#171B38] text-slate-300 border border-slate-700/60'
+                      ? 'bg-slate-100 text-slate-700 border border-slate-300/80'
+                      : 'bg-[#171B38] text-slate-200 border border-slate-700/80'
                   }`}
                 >
-                  <Icon className="w-3 h-3 text-slate-400" />
+                  <Icon
+                    className={`w-4 h-4 shrink-0 ${
+                      isSelected
+                        ? 'text-white'
+                        : isLight
+                        ? 'text-slate-600'
+                        : 'text-slate-300'
+                    }`}
+                  />
                   <span>{f.label}</span>
                 </button>
               );
