@@ -26,7 +26,7 @@ import { PwaInstallBanner } from './components/pwa/PwaInstallBanner';
 import { Loader2, Check, Sparkles } from 'lucide-react';
 import { Training, UserCertificate } from './types/training';
 import { LmsNavbar } from './components/lms/LmsNavbar';
-import { LmsSidebar, LmsNavTab } from './components/lms/LmsSidebar';
+import { LmsSidebar, LmsNavTab, UiTextScale } from './components/lms/LmsSidebar';
 import { LmsHomeScreen } from './components/lms/LmsHomeScreen';
 import { LmsTrainingPlayer } from './components/lms/LmsTrainingPlayer';
 import { LmsCertificatesScreen } from './components/lms/LmsCertificatesScreen';
@@ -154,6 +154,28 @@ function LibraryApp({
       return 'base';
     }
   });
+
+  // Persist UI text scale ('normal' | 'large') for intergenerational accessibility
+  const [uiTextScale, setUiTextScale] = useState<UiTextScale>(() => {
+    try {
+      return localStorage.getItem('lumi_ui_text_scale') === 'large' ? 'large' : 'normal';
+    } catch {
+      return 'normal';
+    }
+  });
+
+  const handleChangeUiTextScale = (scale: UiTextScale) => {
+    setUiTextScale(scale);
+    try {
+      localStorage.setItem('lumi_ui_text_scale', scale);
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('ui-text-large', uiTextScale === 'large');
+  }, [uiTextScale]);
 
   const handleChangeTheme = (newTheme: ReaderTheme) => {
     setTheme(newTheme);
@@ -1072,13 +1094,15 @@ function LibraryApp({
             certificatesCount={certificates.length}
             theme={theme}
             onChangeTheme={handleChangeTheme}
+            textScale={uiTextScale}
+            onChangeTextScale={handleChangeUiTextScale}
             isCollapsed={isSidebarCollapsed}
             onToggleCollapse={handleToggleSidebarCollapse}
           />
 
           <div
             className={`flex-1 flex flex-col min-h-screen min-w-0 max-w-full overflow-x-hidden transition-all duration-300 ${
-              isSidebarCollapsed ? 'lg:pl-20' : 'lg:pl-64'
+              isSidebarCollapsed ? 'lg:pl-20' : 'lg:pl-[272px]'
             }`}
           >
             <LmsNavbar

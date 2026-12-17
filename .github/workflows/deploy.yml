@@ -62,7 +62,8 @@ jobs:
             GCS_BUCKET=${{ env.GCS_BUCKET }}
             GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}
             GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }}
-            GOOGLE_CLIENT_SECRET=${{ secrets.GOOGLE_CLIENT_SECRET }}
+          secrets: |
+            GOOGLE_CLIENT_SECRET=lumi-google-client-secret:latest
 
       - name: Exibir URL do Cloud Run
         run: |
