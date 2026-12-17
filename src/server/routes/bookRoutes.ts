@@ -6,6 +6,7 @@ import { DEFAULT_BOOK_ID, IBookRepository } from '../repositories/bookRepository
 import { IStorageService } from '../services/storageService';
 import { GeminiConversionService } from '../services/geminiConversionService';
 import { PdfExtractorService } from '../services/pdfExtractorService';
+import { aiRateLimiter } from '../middleware/rateLimitMiddleware';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -133,8 +134,8 @@ export function createBookRouter(
     }
   });
 
-  // Analyze PDF to auto-fill metadata (Gemini AI with Local Heuristic Fallback)
-  router.post('/extract-metadata', upload.single('pdf'), async (req, res) => {
+  // Analyze PDF to auto-fill metadata (Requires Auth + Rate Limit to prevent memory/AI abuse)
+  router.post('/extract-metadata', requireAuth, aiRateLimiter, upload.single('pdf'), async (req, res) => {
     try {
       const file = req.file;
       if (!file) {
@@ -286,8 +287,8 @@ export function createBookRouter(
     }
   });
 
-  // Reprocess an existing book (Requires Authentication)
-  router.post('/:id/reprocess', requireAuth, async (req, res) => {
+  // Reprocess an existing book (Requires Admin)
+  router.post('/:id/reprocess', requireAdmin, aiRateLimiter, async (req, res) => {
     try {
       const book = repo.getBookByIdOrSlug(req.params.id);
       if (!book) {
@@ -305,7 +306,7 @@ export function createBookRouter(
       }
 
       const { customInstructions, apiKey } = req.body || {};
-      if (apiKey && typeof apiKey === 'string' && apiKey.trim().length > 10) {
+      if (apiKey && typeof apiKey === 'string' && apiKey.trim().length > 10 && (req as any).user?.role === 'admin') {
         repo.setSetting('gemini_api_key', apiKey.trim());
       }
 
@@ -338,8 +339,8 @@ export function createBookRouter(
     }
   });
 
-  // Update book (Requires Authentication)
-  router.put('/:id', requireAuth, (req, res) => {
+  // Update book (Requires Admin)
+  router.put('/:id', requireAdmin, (req, res) => {
     try {
       const existing = repo.getBookByIdOrSlug(req.params.id);
       if (!existing) {
@@ -424,8 +425,8 @@ export function createBookRouter(
     }
   });
 
-  // Change cover page (Requires Authentication)
-  router.post('/:id/cover-page', requireAuth, async (req, res) => {
+  // Change cover page (Requires Admin)
+  router.post('/:id/cover-page', requireAdmin, async (req, res) => {
     try {
       const book = repo.getBookByIdOrSlug(req.params.id);
       if (!book) {

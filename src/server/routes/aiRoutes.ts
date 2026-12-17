@@ -1,22 +1,29 @@
 import { Router } from 'express';
 import { GeminiConversionService } from '../services/geminiConversionService';
+import { aiRateLimiter } from '../middleware/rateLimitMiddleware';
 
-export function createAiRouter(conversionService: GeminiConversionService): Router {
+export function createAiRouter(
+  conversionService: GeminiConversionService,
+  auth?: {
+    requireAuth: (req: any, res: any, next: any) => void;
+  }
+): Router {
   const router = Router();
+  const requireAuth = auth?.requireAuth || ((_req, _res, next) => next());
 
-  // AI Route: Study Assistant & Question Answering
-  router.post('/assistant', async (req, res) => {
+  // AI Route: Study Assistant & Question Answering (Protegida por autenticação + rate limit)
+  router.post('/assistant', requireAuth, aiRateLimiter, async (req, res) => {
     try {
       const { prompt, chapterTitle, contextText, bookTitle, bookAuthor } = req.body;
 
-      if (!prompt) {
+      if (!prompt || typeof prompt !== 'string') {
         return res.status(400).json({ error: 'Prompt é obrigatório.' });
       }
 
       const text = await conversionService.askStudyAssistant({
-        prompt,
+        prompt: prompt.slice(0, 4000),
         chapterTitle,
-        contextText,
+        contextText: typeof contextText === 'string' ? contextText.slice(0, 20000) : contextText,
         bookTitle,
         bookAuthor,
       });
@@ -33,13 +40,12 @@ export function createAiRouter(conversionService: GeminiConversionService): Rout
       console.error('Erro na API Gemini:', error);
       return res.status(500).json({
         error: 'Falha ao processar solicitação de IA.',
-        details: error?.message || 'Erro interno',
       });
     }
   });
 
-  // AI Route: Gerador de Estudo de Célula (Roteiro Completo de Reunião de 90 min)
-  router.post('/generate-lesson', async (req, res) => {
+  // AI Route: Gerador de Estudo de Célula (Protegida por autenticação + rate limit)
+  router.post('/generate-lesson', requireAuth, aiRateLimiter, async (req, res) => {
     try {
       const { topic, chapterNumber, audience, bookTitle, bookAuthor, chapterSummary } = req.body;
 
@@ -60,7 +66,7 @@ export function createAiRouter(conversionService: GeminiConversionService): Rout
         });
       }
       console.error('Erro ao gerar lição:', error);
-      return res.status(500).json({ error: error?.message || 'Erro ao gerar lição' });
+      return res.status(500).json({ error: 'Erro ao gerar lição.' });
     }
   });
 

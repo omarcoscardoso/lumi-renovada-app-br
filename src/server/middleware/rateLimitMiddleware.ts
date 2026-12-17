@@ -14,3 +14,18 @@ export const authRateLimiter = rateLimit({
   },
   skip: () => process.env.NODE_ENV === 'test',
 });
+
+/**
+ * Middleware de limitação de taxa para rotas de IA (Gemini) e processamento pesado de PDF.
+ * Previne abuso de cota/faturamento da API Gemini e DoS por consumo de CPU/memória.
+ */
+export const aiRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // Janela de 15 minutos
+  limit: process.env.NODE_ENV === 'test' ? 1000 : 25, // 25 chamadas de IA a cada 15 min
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: {
+    error: 'Limite de solicitações de IA atingido. Por favor, aguarde alguns minutos antes de tentar novamente.',
+  },
+  skip: () => process.env.NODE_ENV === 'test',
+});

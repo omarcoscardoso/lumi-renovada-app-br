@@ -502,4 +502,140 @@ describe('Segurança, Autenticação Google e Administração', () => {
     expect(swContent).toMatch(/CACHE_VERSION/);
     expect(swContent).toMatch(/self\.skipWaiting\(\)/);
   });
+
+  it('deve rejeitar JWT Google forjado sem assinatura válida em POST /api/auth/google', async () => {
+    const express = (await import('express')).default;
+    const { createAuthRouter } = await import('../src/server/routes/authRoutes');
+    const prevClientId = process.env.GOOGLE_CLIENT_ID;
+    process.env.GOOGLE_CLIENT_ID = 'test-client-id.apps.googleusercontent.com';
+
+    const app = express();
+    app.use(express.json());
+    app.use('/api/auth', createAuthRouter(userRepo));
+
+    const server = await new Promise<any>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const port = server.address().port;
+
+    try {
+      const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
+      const payload = Buffer.from(
+        JSON.stringify({
+          email: 'cardoso.oliveira@gmail.com',
+          iss: 'https://accounts.google.com',
+          name: 'Admin Forjado',
+        })
+      ).toString('base64url');
+      const forgedJwt = `${header}.${payload}.invalidsignature`;
+
+      const res = await fetch(`http://127.0.0.1:${port}/api/auth/google`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ credential: forgedJwt }),
+      });
+
+      expect(res.status).toBe(401);
+      const data = await res.json();
+      expect(data.user).toBeUndefined();
+      expect(data.token).toBeUndefined();
+    } finally {
+      server.close();
+      if (prevClientId === undefined) delete process.env.GOOGLE_CLIENT_ID;
+      else process.env.GOOGLE_CLIENT_ID = prevClientId;
+    }
+  });
+
+  it('deve usar PBKDF2 com 210.000 iterações e migrar hashes legados transparentemente no login', async () => {
+    const crypto = await import('node:crypto');
+    const { hashPassword, verifyPassword, isLegacyPasswordHash } = await import(
+      '../src/server/repositories/userRepository'
+    );
+
+    const modernHash = hashPassword('minhaSenhaSegura!');
+    expect(modernHash.startsWith('pbkdf2_sha512$210000$')).toBe(true);
+    expect(isLegacyPasswordHash(modernHash)).toBe(false);
+    expect(verifyPassword('minhaSenhaSegura!', modernHash)).toBe(true);
+    expect(verifyPassword('senhaErrada', modernHash)).toBe(false);
+
+    // Simula usuário com hash legado (10.000 iterações)
+    const user = userRepo.registerEmailUser('legado@renovada.com.br', 'Usuário Legado', 'senhaLegada123');
+    const legacySalt = crypto.randomBytes(16).toString('hex');
+    const legacyDigest = crypto.pbkdf2Sync('senhaLegada123', legacySalt, 10000, 64, 'sha512').toString('hex');
+    const legacyHash = `${legacySalt}:${legacyDigest}`;
+    const rawDb = (userRepo as any).db;
+    rawDb.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(legacyHash, user.id);
+
+    // Login com senha legada deve funcionar e atualizar o hash no banco
+    const loggedIn = userRepo.verifyEmailUser('legado@renovada.com.br', 'senhaLegada123');
+    expect(loggedIn).not.toBeNull();
+    const updatedRow = rawDb.prepare('SELECT password_hash FROM users WHERE id = ?').get(user.id) as {
+      password_hash: string;
+    };
+    expect(updatedRow.password_hash.startsWith('pbkdf2_sha512$210000$')).toBe(true);
+  });
+
+  it('deve exigir autenticação nas rotas de IA e privilégio admin nas mutações de livros', async () => {
+    const { createApiApp } = await import('../server');
+    const db = getDatabase(tempDbPath);
+    const bookRepo = new SqliteBookRepository(db);
+    const storage = new InMemoryStorageService();
+    const extractor = new PdfExtractorService(storage);
+    const conversion = new GeminiConversionService(bookRepo, extractor);
+
+    const app = createApiApp(bookRepo, storage, userRepo, conversion);
+    const server = await new Promise<any>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const port = server.address().port;
+
+    try {
+      // Rotas de IA sem login -> 401
+      const resAssistant = await fetch(`http://127.0.0.1:${port}/api/assistant`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: 'Olá' }),
+      });
+      expect(resAssistant.status).toBe(401);
+
+      const resLesson = await fetch(`http://127.0.0.1:${port}/api/generate-lesson`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topic: 'Fé' }),
+      });
+      expect(resLesson.status).toBe(401);
+
+      // Usuário comum não pode editar nem reprocessar livros -> 403
+      const normalUser = userRepo.registerEmailUser('comum@renovada.com.br', 'Usuário Comum', 'senhaComum123');
+      const userToken = userRepo.createSession(normalUser.id);
+
+      const resPutBook = await fetch(`http://127.0.0.1:${port}/api/books/cell-church-larry-stockstill`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${userToken}`,
+        },
+        body: JSON.stringify({ titlePt: 'Alterado por usuário comum' }),
+      });
+      expect(resPutBook.status).toBe(403);
+
+      const resReprocess = await fetch(
+        `http://127.0.0.1:${port}/api/books/cell-church-larry-stockstill/reprocess`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${userToken}`,
+          },
+          body: JSON.stringify({ apiKey: 'chave-maliciosa-123456' }),
+        }
+      );
+      expect(resReprocess.status).toBe(403);
+
+      // Header X-Powered-By não deve ser exposto
+      expect(resAssistant.headers.get('x-powered-by')).toBeNull();
+    } finally {
+      server.close();
+    }
+  });
 });

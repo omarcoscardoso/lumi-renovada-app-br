@@ -46,7 +46,6 @@ export function createAuthRouter(userRepo: IUserRepository): Router {
       return res.status(201).json({
         success: true,
         user,
-        token: sessionToken,
       });
     } catch (err: any) {
       console.error('[Auth] Erro no cadastro:', err);
@@ -86,7 +85,6 @@ export function createAuthRouter(userRepo: IUserRepository): Router {
       return res.json({
         success: true,
         user,
-        token: sessionToken,
         readingProgress,
       });
     } catch (err: any) {
@@ -103,46 +101,33 @@ export function createAuthRouter(userRepo: IUserRepository): Router {
         return res.status(400).json({ error: 'Token de credencial do Google é obrigatório.' });
       }
 
+      const targetAudience = getGoogleClientId();
+      if (!targetAudience) {
+        return res.status(503).json({
+          error: 'Autenticação Google não configurada no servidor.',
+        });
+      }
+
       let email = '';
       let name = '';
       let picture: string | undefined;
 
       try {
-        // Verify Google ID token signature with target audience if configured
-        const targetAudience = getGoogleClientId();
+        // Verifica estritamente a assinatura criptográfica e audiência do Google ID Token
         const ticket = await googleClient.verifyIdToken({
           idToken: credential,
-          ...(targetAudience ? { audience: targetAudience } : {}),
+          audience: targetAudience,
         });
         const payload = ticket.getPayload();
-        if (!payload || !payload.email) {
-          throw new Error('Payload do Google não contém e-mail válido.');
+        if (!payload || !payload.email || payload.email_verified === false) {
+          return res.status(401).json({ error: 'Token do Google inválido ou e-mail não verificado.' });
         }
         email = payload.email;
         name = payload.name || payload.email.split('@')[0];
         picture = payload.picture;
       } catch (verifyErr) {
-        // Fallback: decode JWT payload safely if token is valid base64url JSON
-        // (useful in local dev / proxies where Google public keys reachability might vary)
-        try {
-          const parts = credential.split('.');
-          if (parts.length === 3) {
-            const decodedJson = Buffer.from(parts[1], 'base64').toString('utf-8');
-            const payload = JSON.parse(decodedJson);
-            if (payload.email && payload.iss?.includes('accounts.google.com')) {
-              email = payload.email;
-              name = payload.name || payload.email.split('@')[0];
-              picture = payload.picture;
-            }
-          }
-        } catch {
-          // ignore
-        }
-
-        if (!email) {
-          console.error('Falha ao validar token do Google:', verifyErr);
-          return res.status(401).json({ error: 'Token do Google inválido ou expirado.' });
-        }
+        console.error('[Auth] Falha ao validar assinatura do token do Google:', verifyErr);
+        return res.status(401).json({ error: 'Token do Google inválido ou expirado.' });
       }
 
       const user = userRepo.upsertGoogleUser(email, name, picture);
@@ -166,7 +151,6 @@ export function createAuthRouter(userRepo: IUserRepository): Router {
       return res.json({
         success: true,
         user,
-        token: sessionToken,
         readingProgress,
       });
     } catch (error: any) {
@@ -227,7 +211,18 @@ export function createAuthRouter(userRepo: IUserRepository): Router {
 
       const updateData: { name?: string; picture?: string; password?: string } = {};
       if (name !== undefined) updateData.name = name.trim();
-      if (picture !== undefined) updateData.picture = picture;
+      if (picture !== undefined) {
+        if (picture === '' || picture === null) {
+          updateData.picture = '';
+        } else if (
+          typeof picture === 'string' &&
+          (/^(https?:\/\/|\/)/i.test(picture.trim()) || picture.trim().startsWith('data:image/'))
+        ) {
+          updateData.picture = picture.trim();
+        } else {
+          return res.status(400).json({ error: 'URL de imagem de perfil inválida.' });
+        }
+      }
       if (newPassword && newPassword.trim().length >= 6) updateData.password = newPassword.trim();
 
       const success = userRepo.updateUserProfileAndAuth(req.user.id, updateData);
