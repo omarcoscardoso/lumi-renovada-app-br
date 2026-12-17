@@ -22,19 +22,51 @@ export interface UserProgressData {
   readChapters: string[];
 }
 
+const PBKDF2_ITERATIONS = 210_000; // Padrão OWASP para PBKDF2-HMAC-SHA512
+const LEGACY_PBKDF2_ITERATIONS = 10_000;
+
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.pbkdf2Sync(password, salt, 10000, 64, 'sha512').toString('hex');
-  return `${salt}:${hash}`;
+  const hash = crypto.pbkdf2Sync(password, salt, PBKDF2_ITERATIONS, 64, 'sha512').toString('hex');
+  return `pbkdf2_sha512$${PBKDF2_ITERATIONS}$${salt}$${hash}`;
+}
+
+export function isLegacyPasswordHash(storedHash: string): boolean {
+  return Boolean(storedHash && !storedHash.startsWith('pbkdf2_sha512$') && storedHash.includes(':'));
 }
 
 export function verifyPassword(password: string, storedHash: string): boolean {
-  if (!storedHash || !storedHash.includes(':')) return false;
+  if (!storedHash) return false;
+
+  // Formato moderno: pbkdf2_sha512$<iterations>$<salt>$<hash>
+  if (storedHash.startsWith('pbkdf2_sha512$')) {
+    const parts = storedHash.split('$');
+    if (parts.length !== 4) return false;
+    const iterations = Number(parts[1]);
+    const salt = parts[2];
+    const key = parts[3];
+    if (!Number.isFinite(iterations) || iterations < 10_000 || !salt || !key) return false;
+    const hash = crypto.pbkdf2Sync(password, salt, iterations, 64, 'sha512').toString('hex');
+    try {
+      const keyBuf = Buffer.from(key, 'hex');
+      const hashBuf = Buffer.from(hash, 'hex');
+      if (keyBuf.length !== hashBuf.length) return false;
+      return crypto.timingSafeEqual(keyBuf, hashBuf);
+    } catch {
+      return false;
+    }
+  }
+
+  // Formato legado: <salt>:<hash> (10.000 iterações) — mantido para migração transparente
+  if (!storedHash.includes(':')) return false;
   const [salt, key] = storedHash.split(':');
   if (!salt || !key) return false;
-  const hash = crypto.pbkdf2Sync(password, salt, 10000, 64, 'sha512').toString('hex');
+  const hash = crypto.pbkdf2Sync(password, salt, LEGACY_PBKDF2_ITERATIONS, 64, 'sha512').toString('hex');
   try {
-    return crypto.timingSafeEqual(Buffer.from(key, 'hex'), Buffer.from(hash, 'hex'));
+    const keyBuf = Buffer.from(key, 'hex');
+    const hashBuf = Buffer.from(hash, 'hex');
+    if (keyBuf.length !== hashBuf.length) return false;
+    return crypto.timingSafeEqual(keyBuf, hashBuf);
   } catch {
     return false;
   }
@@ -160,6 +192,15 @@ export class SqliteUserRepository implements IUserRepository {
     const isValid = verifyPassword(password, row.password_hash);
     if (!isValid) {
       return null;
+    }
+
+    // Migração transparente de hashes legados (10k -> 210k iterações)
+    if (isLegacyPasswordHash(row.password_hash)) {
+      const upgradedHash = hashPassword(password);
+      this.db
+        .prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?')
+        .run(upgradedHash, new Date().toISOString(), row.id);
+      this.triggerRemoteSync();
     }
 
     return this.getUserById(row.id);

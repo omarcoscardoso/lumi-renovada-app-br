@@ -65,13 +65,18 @@ export function createApiApp(
   const conversionService = customConversionService || new GeminiConversionService(repo, extractor);
 
   const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
 
   // Cabeçalhos defensivos de segurança HTTP
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('X-XSS-Protection', '1; mode=block');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (isProduction) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
     next();
   });
 
@@ -127,8 +132,8 @@ export function createApiApp(
   // LMS Admin Reports
   app.use('/api/admin/lms', createLmsReportRouter(trainingRepo, authMiddleware.requireAdmin));
 
-  // AI Router
-  app.use('/api', createAiRouter(conversionService));
+  // AI Router (Protected by requireAuth + aiRateLimiter)
+  app.use('/api', createAiRouter(conversionService, { requireAuth: authMiddleware.requireAuth }));
 
   // Backwards-compatible endpoint to download the original PDF of "The Cell Church"
   app.get('/api/download-original-pdf', async (_req, res) => {
@@ -233,8 +238,9 @@ async function startServer() {
     });
   }
 
-  const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Servidor rodando em http://localhost:${PORT}`);
+  const listenHost = process.env.HOST || (isProduction ? '0.0.0.0' : '127.0.0.1');
+  const server = app.listen(PORT, listenHost, () => {
+    console.log(`Servidor rodando em http://${listenHost}:${PORT}`);
   });
 
   const handleGracefulShutdown = async (signal: string) => {

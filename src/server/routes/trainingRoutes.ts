@@ -154,11 +154,14 @@ export function createTrainingRouter(
     }
   });
 
-  // 2b. Get lessons for a training (Public or Admin view)
-  router.get('/:id/lessons', (req: any, res) => {
+  // 2b. Get lessons for a training (Requires authentication; prevents IDOR on query userId)
+  router.get('/:id/lessons', auth.requireAuth, (req: any, res) => {
     try {
-      const userId = req.user?.id || (req.query?.userId as string);
       const isAdmin = req.user?.role === 'admin';
+      const userId =
+        isAdmin && typeof req.query?.userId === 'string' && req.query.userId.trim()
+          ? req.query.userId.trim()
+          : req.user?.id;
       const training = repo.getTrainingById(req.params.id, userId, isAdmin);
       if (!training) {
         return res.status(404).json({ error: 'Treinamento não encontrado ou ainda em desenvolvimento.' });
