@@ -1,6 +1,7 @@
 import React from 'react';
-import { Play, X, ExternalLink, Link as LinkIcon } from 'lucide-react';
+import { Play, X, ExternalLink, Link as LinkIcon, BookOpen } from 'lucide-react';
 import { TrainingLesson } from '../../../../types/training';
+import { BookSummary } from '../../../../data/bookTypes';
 import { getEmbedVideoUrl } from '../../../../utils/videoEmbed';
 import { ReaderTheme } from '../../../Navbar';
 
@@ -8,6 +9,7 @@ export interface LessonPreviewModalProps {
   lesson: TrainingLesson | null;
   onClose: () => void;
   trainingTitle?: string;
+  books?: BookSummary[];
   theme?: ReaderTheme;
 }
 
@@ -15,10 +17,14 @@ export const LessonPreviewModal: React.FC<LessonPreviewModalProps> = ({
   lesson,
   onClose,
   trainingTitle,
+  books = [],
   theme = 'dark',
 }) => {
   if (!lesson) return null;
   const isLight = theme === 'light';
+  const linkedBook = lesson.complementaryBookId
+    ? books.find((b) => b.id === lesson.complementaryBookId) || null
+    : null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
@@ -79,6 +85,28 @@ export const LessonPreviewModal: React.FC<LessonPreviewModalProps> = ({
             >
               <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">Descrição da Aula:</h4>
               <p>{lesson.description}</p>
+            </div>
+          )}
+
+          {lesson.complementaryBookId && (
+            <div
+              className={`p-4 rounded-xl border flex items-center gap-3 ${
+                isLight
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-emerald-950/25 border-emerald-500/30 text-emerald-200'
+              }`}
+            >
+              <div className="p-2 rounded-xl bg-emerald-500/15 text-emerald-500 shrink-0">
+                <BookOpen className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h4 className="text-[10px] font-bold uppercase tracking-wider text-emerald-500">
+                  Livro Complementar da Biblioteca
+                </h4>
+                <p className="text-xs font-semibold truncate mt-0.5">
+                  {linkedBook ? `${linkedBook.titlePt} — ${linkedBook.author}` : lesson.complementaryBookId}
+                </p>
+              </div>
             </div>
           )}
 

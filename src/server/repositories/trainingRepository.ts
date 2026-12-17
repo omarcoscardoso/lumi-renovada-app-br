@@ -969,6 +969,7 @@ export class SqliteTrainingRepository implements ITrainingRepository {
         durationMinutes: Number(r.duration_minutes || 15),
         orderIndex: Number(r.order_index || 0),
         referenceLinks,
+        complementaryBookId: r.complementary_book_id || null,
         isCompleted: completedSet.has(r.id),
         auditInfo: auditMap.get(r.id),
         createdAt: r.created_at,
@@ -1005,12 +1006,16 @@ export class SqliteTrainingRepository implements ITrainingRepository {
       .get(trainingId) as { m: number | null };
     const nextOrder = (maxOrder?.m ?? 0) + 1;
     const referenceLinks = this.sanitizeReferenceLinks(data.referenceLinks);
+    const complementaryBookId =
+      typeof data.complementaryBookId === 'string' && data.complementaryBookId.trim()
+        ? data.complementaryBookId.trim()
+        : null;
 
     this.db.prepare(`
       INSERT INTO training_lessons (
         id, training_id, title, description, video_type, video_url,
-        duration_minutes, order_index, reference_links_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        duration_minutes, order_index, reference_links_json, complementary_book_id, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       trainingId,
@@ -1021,6 +1026,7 @@ export class SqliteTrainingRepository implements ITrainingRepository {
       Number(data.durationMinutes || 15),
       data.orderIndex ?? nextOrder,
       JSON.stringify(referenceLinks),
+      complementaryBookId,
       now,
       now
     );
@@ -1038,6 +1044,7 @@ export class SqliteTrainingRepository implements ITrainingRepository {
       durationMinutes: Number(data.durationMinutes || 15),
       orderIndex: data.orderIndex ?? nextOrder,
       referenceLinks,
+      complementaryBookId,
       isCompleted: false,
       createdAt: now,
       updatedAt: now,
@@ -1062,6 +1069,13 @@ export class SqliteTrainingRepository implements ITrainingRepository {
       }
     }
 
+    const complementaryBookId =
+      data.complementaryBookId !== undefined
+        ? typeof data.complementaryBookId === 'string' && data.complementaryBookId.trim()
+          ? data.complementaryBookId.trim()
+          : null
+        : existing.complementary_book_id || null;
+
     this.db.prepare(`
       UPDATE training_lessons SET
         title = ?,
@@ -1071,6 +1085,7 @@ export class SqliteTrainingRepository implements ITrainingRepository {
         duration_minutes = ?,
         order_index = ?,
         reference_links_json = ?,
+        complementary_book_id = ?,
         updated_at = ?
       WHERE id = ? AND training_id = ?
     `).run(
@@ -1081,6 +1096,7 @@ export class SqliteTrainingRepository implements ITrainingRepository {
       data.durationMinutes !== undefined ? Number(data.durationMinutes) : existing.duration_minutes,
       data.orderIndex !== undefined ? Number(data.orderIndex) : existing.order_index,
       JSON.stringify(referenceLinks),
+      complementaryBookId,
       now,
       lessonId,
       trainingId
@@ -1099,6 +1115,7 @@ export class SqliteTrainingRepository implements ITrainingRepository {
       durationMinutes: data.durationMinutes !== undefined ? Number(data.durationMinutes) : existing.duration_minutes,
       orderIndex: data.orderIndex !== undefined ? Number(data.orderIndex) : existing.order_index,
       referenceLinks,
+      complementaryBookId,
       updatedAt: now,
     };
   }

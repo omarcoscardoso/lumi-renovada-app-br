@@ -1302,6 +1302,39 @@ describe('Plataforma de Treinamento Cristão (LMS - Lumi Play)', () => {
       expect(fetchedAfterUpdate[0].referenceLinks?.length).toBe(1);
       expect(fetchedAfterUpdate[0].referenceLinks?.[0].url).toBe('https://outraigreja.org.br/estudo');
     });
+
+    it('deve persistir, recuperar, atualizar e remover livro complementar vinculado à aula', () => {
+      const course = repo.createTraining({
+        title: 'Curso com Livro Complementar por Aula',
+        category: 'Liderança',
+        workloadHours: 2,
+      });
+
+      const lesson = repo.addLesson(course.id, {
+        title: 'Aula 1: A Igreja em Células',
+        videoType: 'youtube',
+        videoUrl: 'https://www.youtube.com/watch?v=celulas1',
+        durationMinutes: 25,
+        complementaryBookId: 'cell-church-larry-stockstill',
+      });
+
+      expect(lesson.complementaryBookId).toBe('cell-church-larry-stockstill');
+
+      const fetched = repo.getLessons(course.id);
+      expect(fetched[0].complementaryBookId).toBe('cell-church-larry-stockstill');
+
+      const updated = repo.updateLesson(course.id, lesson.id, {
+        complementaryBookId: 'outro-livro-id',
+      });
+      expect(updated?.complementaryBookId).toBe('outro-livro-id');
+      expect(repo.getLessons(course.id)[0].complementaryBookId).toBe('outro-livro-id');
+
+      const cleared = repo.updateLesson(course.id, lesson.id, {
+        complementaryBookId: '',
+      });
+      expect(cleared?.complementaryBookId).toBeNull();
+      expect(repo.getLessons(course.id)[0].complementaryBookId).toBeNull();
+    });
   });
 
   describe('Persistência e Sincronização com Cloud Storage (GCS) em Cursos e Aulas', () => {

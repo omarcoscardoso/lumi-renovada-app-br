@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Search,
@@ -65,6 +65,47 @@ export const LmsNavbar: React.FC<LmsNavbarProps> = ({
   const [showPendingModal, setShowPendingModal] = useState(false);
   const [showHelpModal, setShowHelpModal] = useState(false);
   const [showMobileSearch, setShowMobileSearch] = useState(false);
+
+  const pendingMenuRef = useRef<HTMLDivElement>(null);
+  const userMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showPendingModal && !showUserDropdown) return;
+
+    const handleOutsideInteraction = (event: MouseEvent | FocusEvent) => {
+      const target = event.target as Node | null;
+      if (showPendingModal && pendingMenuRef.current && target && !pendingMenuRef.current.contains(target)) {
+        setShowPendingModal(false);
+      }
+      if (showUserDropdown && userMenuRef.current && target && !userMenuRef.current.contains(target)) {
+        setShowUserDropdown(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setShowPendingModal(false);
+        setShowUserDropdown(false);
+      }
+    };
+
+    const handleWindowBlur = () => {
+      setShowPendingModal(false);
+      setShowUserDropdown(false);
+    };
+
+    document.addEventListener('mousedown', handleOutsideInteraction);
+    document.addEventListener('focusin', handleOutsideInteraction);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('blur', handleWindowBlur);
+
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideInteraction);
+      document.removeEventListener('focusin', handleOutsideInteraction);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
+  }, [showPendingModal, showUserDropdown]);
 
   const isLight = theme === 'light';
 
@@ -227,7 +268,7 @@ export const LmsNavbar: React.FC<LmsNavbarProps> = ({
           )}
 
           {/* Minhas Pendências */}
-          <div className="relative">
+          <div className="relative" ref={pendingMenuRef}>
             <button
               onClick={() => {
                 setShowPendingModal((p) => !p);
@@ -344,23 +385,9 @@ export const LmsNavbar: React.FC<LmsNavbarProps> = ({
             )}
           </div>
 
-          {/* Base de Conhecimento / Ajuda */}
-          <button
-            onClick={() => setShowHelpModal(true)}
-            className={`p-2.5 rounded-xl border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-              isLight
-                ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700 shadow-xs'
-                : 'bg-slate-800/80 hover:bg-slate-700/80 border-slate-700/80 text-slate-200'
-            }`}
-            title="Base de Conhecimento e Ajuda"
-            aria-label="Ajuda e Informações"
-          >
-            <HelpCircle className="w-5 h-5 text-blue-500" />
-          </button>
-
           {/* User Profile / Login Dropdown */}
           {user ? (
-            <div className="relative">
+            <div className="relative" ref={userMenuRef}>
               <button
                 onClick={() => {
                   setShowUserDropdown((p) => !p);
@@ -515,6 +542,24 @@ export const LmsNavbar: React.FC<LmsNavbarProps> = ({
                         <Download className="w-3.5 h-3.5 text-amber-500" />
                       </button>
                     )}
+
+                    <button
+                      onClick={() => {
+                        setShowHelpModal(true);
+                        setShowUserDropdown(false);
+                      }}
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                        isLight
+                          ? 'hover:bg-slate-100 text-slate-800'
+                          : 'hover:bg-slate-800/80 text-slate-200'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <HelpCircle className="w-3.5 h-3.5 text-blue-500" />
+                        <span>Base de Conhecimento</span>
+                      </span>
+                      <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                    </button>
                   </div>
 
                   {/* Logout Button */}

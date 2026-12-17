@@ -184,7 +184,7 @@ export const TrainingModal: React.FC<TrainingModalProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="block text-xs font-semibold">Categoria de Ministério</label>
@@ -234,7 +234,7 @@ export const TrainingModal: React.FC<TrainingModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="block text-xs font-semibold">Carga Horária</label>
@@ -336,26 +336,6 @@ export const TrainingModal: React.FC<TrainingModalProps> = ({
                   </div>
                 </div>
               )}
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold mb-1">Livro Complementar da Biblioteca</label>
-              <select
-                value={trainingForm.complementaryBookId}
-                onChange={(e) => setTrainingForm({ ...trainingForm, complementaryBookId: e.target.value })}
-                className={`w-full px-3.5 py-2 rounded-xl text-sm border focus:outline-none cursor-pointer ${
-                  isLight
-                    ? 'bg-slate-50 border-slate-200 text-slate-900'
-                    : 'bg-slate-900/80 border-slate-700 text-slate-100'
-                }`}
-              >
-                <option value="">Nenhum livro associado</option>
-                {books.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.titlePt} ({b.author})
-                  </option>
-                ))}
-              </select>
             </div>
           </div>
 

@@ -29,7 +29,6 @@ import { BookSummary } from '../../data/bookTypes';
 import { ReaderTheme } from '../Navbar';
 import {
   getEmbedVideoUrl,
-  getVideoExternalUrl,
   isDirectVideoUrl,
 } from '../../utils/videoEmbed';
 import { useAuth } from '../../context/AuthContext';
@@ -105,6 +104,7 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
   const [isUnlocked, setIsUnlocked] = useState<boolean>(false);
   const [isPausedByInactivity, setIsPausedByInactivity] = useState<boolean>(false);
   const ytPlayerRef = useRef<any>(null);
+  const ytApiConnectedRef = useRef<boolean>(false);
   const watchSecondsRef = useRef<number>(0);
   const intervalRef = useRef<any>(null);
 
@@ -170,15 +170,34 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
     setDwellSeconds(0);
     setIsPausedByInactivity(false);
     watchSecondsRef.current = 0;
+    ytApiConnectedRef.current = false;
 
     if (intervalRef.current) {
       clearInterval(intervalRef.current);
       intervalRef.current = null;
     }
 
+    // Vídeos diretos (MP4/WebM) são rastreados via eventos nativos da tag <video>
+    if (isDirectVideoUrl(activeLesson.videoUrl)) {
+      return;
+    }
+
     // 1. YouTube Tracking via IFrame Player API
     if (activeLesson.videoType === 'youtube') {
       let isSubscribed = true;
+      let fallbackTimer: ReturnType<typeof setInterval> | null = null;
+      let fallbackSeconds = 0;
+      const fallbackTargetSeconds = Math.max(
+        20,
+        Math.round((activeLesson.durationMinutes || 5) * 60 * 0.8)
+      );
+
+      const stopFallbackTimer = () => {
+        if (fallbackTimer) {
+          clearInterval(fallbackTimer);
+          fallbackTimer = null;
+        }
+      };
 
       loadYouTubeApi().then(() => {
         if (!isSubscribed) return;
@@ -191,22 +210,39 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
 
           ytPlayerRef.current = new (window as any).YT.Player(iframeId, {
             events: {
+              onReady: () => {
+                ytApiConnectedRef.current = true;
+                stopFallbackTimer();
+              },
               onStateChange: (event: any) => {
+                ytApiConnectedRef.current = true;
+                stopFallbackTimer();
+
                 // 1 = PLAYING
                 if (event.data === 1) {
                   setIsPausedByInactivity(false);
                   if (!intervalRef.current) {
                     intervalRef.current = setInterval(() => {
                       if (!ytPlayerRef.current || typeof ytPlayerRef.current.getCurrentTime !== 'function') return;
-                      const current = ytPlayerRef.current.getCurrentTime() || 0;
-                      const total = ytPlayerRef.current.getDuration() || 1;
-                      watchSecondsRef.current += 1;
+                      const total = Number(ytPlayerRef.current.getDuration?.() || 0);
+                      // Aguarda metadados reais do vídeo antes de calcular percentual
+                      if (!Number.isFinite(total) || total <= 0) return;
 
-                      const pct = Math.min(100, Math.round((current / total) * 100));
-                      setWatchPercent(pct);
+                      const current = Number(ytPlayerRef.current.getCurrentTime?.() || 0);
+                      const rate = Math.min(2, Math.max(0.5, Number(ytPlayerRef.current.getPlaybackRate?.() || 1)));
+                      watchSecondsRef.current += rate;
 
-                      // Desbloqueia ao atingir 80% do vídeo com tempo real assistido
-                      if ((pct >= 80 && watchSecondsRef.current >= total * 0.5) || current >= total - 5) {
+                      const positionPct = Math.min(100, Math.round((current / total) * 100));
+                      const watchedPct = Math.min(100, Math.round((watchSecondsRef.current / total) * 100));
+                      const effectivePct = Math.min(positionPct, watchedPct);
+
+                      setWatchPercent((prev) => Math.max(prev, effectivePct));
+
+                      // Desbloqueia somente ao atingir 80% de visualização real (anti-scrubbing)
+                      if (
+                        effectivePct >= 80 ||
+                        (total > 10 && current >= total - 5 && watchedPct >= 75)
+                      ) {
                         setIsUnlocked(true);
                       }
                     }, 1000);
@@ -216,9 +252,14 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                     clearInterval(intervalRef.current);
                     intervalRef.current = null;
                   }
-                  if (event.data === 0) { // 0 = ENDED
-                    setWatchPercent(100);
-                    setIsUnlocked(true);
+                  if (event.data === 0) {
+                    // 0 = ENDED: valida tempo real assistido antes de concluir
+                    const total = Number(ytPlayerRef.current?.getDuration?.() || 0);
+                    const watchedPct = total > 0 ? Math.round((watchSecondsRef.current / total) * 100) : 0;
+                    if (total > 0 && (watchedPct >= 75 || total <= 10)) {
+                      setWatchPercent(100);
+                      setIsUnlocked(true);
+                    }
                   }
                 }
               },
@@ -229,20 +270,33 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
         }
       });
 
-      // Safety fallback com base em permanência ativa
-      const fallbackTimer = setInterval(() => {
-        if (!document.hidden) {
-          watchSecondsRef.current += 1;
-          if (watchSecondsRef.current >= targetDwellSeconds) {
-            setIsUnlocked(true);
-            setWatchPercent((prev) => Math.max(prev, 85));
+      // Fallback de segurança ativado SOMENTE se a YouTube IFrame API não conectar após 10s
+      const fallbackDelay = setTimeout(() => {
+        if (!isSubscribed || ytApiConnectedRef.current) return;
+        fallbackTimer = setInterval(() => {
+          if (ytApiConnectedRef.current) {
+            stopFallbackTimer();
+            return;
           }
-        }
-      }, 1000);
+          if (!document.hidden) {
+            setIsPausedByInactivity(false);
+            fallbackSeconds += 1;
+            watchSecondsRef.current = fallbackSeconds;
+            const pct = Math.min(100, Math.round((fallbackSeconds / fallbackTargetSeconds) * 100));
+            setWatchPercent((prev) => Math.max(prev, pct));
+            if (pct >= 80) {
+              setIsUnlocked(true);
+            }
+          } else {
+            setIsPausedByInactivity(true);
+          }
+        }, 1000);
+      }, 10000);
 
       return () => {
         isSubscribed = false;
-        clearInterval(fallbackTimer);
+        clearTimeout(fallbackDelay);
+        stopFallbackTimer();
         if (intervalRef.current) {
           clearInterval(intervalRef.current);
           intervalRef.current = null;
@@ -289,7 +343,7 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
         intervalRef.current = null;
       }
     };
-  }, [activeLesson?.id, activeLesson?.isCompleted, activeLesson?.videoType, targetDwellSeconds]);
+  }, [activeLesson?.id, activeLesson?.isCompleted, activeLesson?.videoType, activeLesson?.videoUrl, activeLesson?.durationMinutes, targetDwellSeconds]);
 
   const handleToggleComplete = async (lessonId: string, bypass = false) => {
     if (isUpdating) return;
@@ -316,7 +370,7 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
       const res = await onToggleLessonProgress(lessonId, {
         secondsWatched,
         durationSeconds,
-        watchPercent: isUnlocked || target.isCompleted ? Math.max(watchPercent, 85) : watchPercent,
+        watchPercent: isUnlocked || target.isCompleted ? Math.max(watchPercent, 80) : watchPercent,
         verifiedVia,
       });
 
@@ -358,7 +412,6 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
   };
 
   const embedUrl = activeLesson ? getEmbedVideoUrl(activeLesson.videoUrl, activeLesson.videoType) : '';
-  const externalVideoUrl = activeLesson ? getVideoExternalUrl(activeLesson.videoUrl, activeLesson.videoType) : '';
   const isDirect = activeLesson ? isDirectVideoUrl(activeLesson.videoUrl) : false;
 
   const totalCompleted = lessons.filter((l) => l.isCompleted).length;
@@ -366,11 +419,24 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
     lessons.length > 0 ? Math.round((totalCompleted / lessons.length) * 100) : currentTraining.progressPercent || 0;
   const isAllCompleted = progressPercent === 100 || currentTraining.isCompleted;
 
-  // Informações do Livro Complementar
-  const complementaryBook = useMemo(() => {
-    if (!currentTraining.complementaryBookId) return null;
-    return books.find((b) => b.id === currentTraining.complementaryBookId) || null;
-  }, [currentTraining.complementaryBookId, books]);
+  // Informações do Livro Complementar vinculado à aula ativa
+  const activeLessonBook = useMemo(() => {
+    if (!activeLesson?.complementaryBookId) return null;
+    return books.find((b) => b.id === activeLesson.complementaryBookId) || null;
+  }, [activeLesson?.complementaryBookId, books]);
+
+  // Livros complementares vinculados às aulas deste curso (para a aba "Sobre o Curso")
+  const courseBooks = useMemo(() => {
+    const bookIds = new Set<string>();
+    for (const lesson of lessons) {
+      if (lesson.complementaryBookId) {
+        bookIds.add(lesson.complementaryBookId);
+      }
+    }
+    return Array.from(bookIds)
+      .map((id) => books.find((b) => b.id === id))
+      .filter((b): b is BookSummary => Boolean(b));
+  }, [lessons, books]);
 
   // Se o curso estiver bloqueado por pré-requisito e não for administrador, impede a exibição das aulas
   if (currentTraining.isLockedByPrerequisite && !isAdmin) {
@@ -643,23 +709,6 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap w-full md:w-auto justify-start md:justify-end pt-1 md:pt-0">
-                  {externalVideoUrl && (
-                    <a
-                      href={externalVideoUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl sm:rounded-2xl border text-xs font-outfit font-semibold transition-all cursor-pointer ${
-                        isLight
-                          ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
-                          : 'bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white'
-                      }`}
-                      title="Abrir vídeo em nova aba caso prefira assistir externamente"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                      <span className="hidden sm:inline">Abrir Externo</span>
-                    </a>
-                  )}
-
                   {/* Botão de Conclusão com Auditoria e Trava de Segurança */}
                   {activeLesson.isCompleted ? (
                     <button
@@ -959,8 +1008,8 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
             </div>
           )}
 
-          {/* Banner de Livro Complementar Integrado com a Biblioteca LUMI */}
-          {currentTraining.complementaryBookId && (
+          {/* Banner de Livro Complementar da Aula Integrado com a Biblioteca LUMI */}
+          {activeLesson?.complementaryBookId && (
             <div
               className={`p-5 rounded-3xl border shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
                 isLight
@@ -987,7 +1036,7 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                           : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                       }`}
                     >
-                      Material Didático
+                      Leitura da Aula
                     </span>
                     <span
                       className={`text-xs font-semibold font-outfit ${
@@ -1002,22 +1051,22 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                       isLight ? 'text-slate-900' : 'text-white'
                     }`}
                   >
-                    {complementaryBook ? complementaryBook.titlePt : 'Leitura Complementar Obrigatória'}
+                    {activeLessonBook ? activeLessonBook.titlePt : 'Livro Complementar da Aula'}
                   </h4>
                   <p
                     className={`text-[11px] font-sans line-clamp-1 ${
                       isLight ? 'text-slate-600' : 'text-slate-300'
                     }`}
                   >
-                    {complementaryBook
-                      ? `Por ${complementaryBook.author} • Recomendado para consolidar os ensinamentos deste treinamento.`
-                      : 'Aprofunde seus estudos lendo a obra oficial vinculada na Biblioteca Digital.'}
+                    {activeLessonBook
+                      ? `Por ${activeLessonBook.author} • Recomendado para consolidar os ensinamentos desta aula.`
+                      : 'Aprofunde seus estudos lendo a obra oficial vinculada a esta aula na Biblioteca Digital.'}
                   </p>
                 </div>
               </div>
 
               <button
-                onClick={() => onOpenBook(currentTraining.complementaryBookId!)}
+                onClick={() => onOpenBook(activeLesson.complementaryBookId!)}
                 className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold font-outfit text-xs shrink-0 shadow-lg shadow-emerald-950/40 transition-all cursor-pointer transform hover:scale-[1.02] active:scale-95"
               >
                 <BookOpen className="w-4 h-4" />
@@ -1362,6 +1411,19 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                               <span className="uppercase text-[9px] font-mono">
                                 {lesson.videoType === 'google_drive' ? 'Drive' : 'YouTube'}
                               </span>
+                              {lesson.complementaryBookId && (
+                                <>
+                                  <span>•</span>
+                                  <span
+                                    className={`inline-flex items-center gap-0.5 font-semibold ${
+                                      isLight ? 'text-emerald-600' : 'text-emerald-400'
+                                    }`}
+                                    title="Possui livro complementar da biblioteca"
+                                  >
+                                    <BookOpen className="w-2.5 h-2.5" />
+                                  </span>
+                                </>
+                              )}
                               {lesson.referenceLinks && lesson.referenceLinks.length > 0 && (
                                 <>
                                   <span>•</span>
@@ -1460,39 +1522,45 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                   </p>
                 </div>
 
-                {complementaryBook && (
+                {courseBooks.length > 0 && (
                   <div
-                    className={`p-3 rounded-2xl border space-y-2 ${
+                    className={`p-3 rounded-2xl border space-y-2.5 ${
                       isLight ? 'bg-slate-50 border-slate-200' : 'bg-[#1E2548]/50 border-slate-700/60'
                     }`}
                   >
                     <div className="flex items-center gap-2">
-                      <BookOpen className={`w-4 h-4 ${isLight ? 'text-blue-600' : 'text-blue-400'}`} />
+                      <BookOpen className={`w-4 h-4 ${isLight ? 'text-emerald-600' : 'text-emerald-400'}`} />
                       <h5
                         className={`font-outfit font-bold text-xs ${
                           isLight ? 'text-slate-900' : 'text-white'
                         }`}
                       >
-                        Leitura Recomendada
+                        {courseBooks.length === 1 ? 'Leitura Recomendada' : 'Leituras Recomendadas nas Aulas'}
                       </h5>
                     </div>
-                    <p
-                      className={`text-[11px] leading-relaxed ${
-                        isLight ? 'text-slate-600' : 'text-slate-400'
-                      }`}
-                    >
-                      <strong>{complementaryBook.titlePt}</strong>, de {complementaryBook.author}.
-                    </p>
-                    <button
-                      onClick={() => onOpenBook(complementaryBook.id)}
-                      className={`w-full py-1.5 rounded-xl font-bold font-outfit text-[11px] border transition-colors cursor-pointer ${
-                        isLight
-                          ? 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200'
-                          : 'bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border-blue-500/30'
-                      }`}
-                    >
-                      Acessar Livro na Biblioteca
-                    </button>
+                    <div className="space-y-2">
+                      {courseBooks.map((book) => (
+                        <div key={book.id} className="space-y-1.5">
+                          <p
+                            className={`text-[11px] leading-relaxed ${
+                              isLight ? 'text-slate-600' : 'text-slate-400'
+                            }`}
+                          >
+                            <strong>{book.titlePt}</strong>, de {book.author}.
+                          </p>
+                          <button
+                            onClick={() => onOpenBook(book.id)}
+                            className={`w-full py-1.5 rounded-xl font-bold font-outfit text-[11px] border transition-colors cursor-pointer ${
+                              isLight
+                                ? 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200'
+                                : 'bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border-blue-500/30'
+                            }`}
+                          >
+                            Acessar Livro na Biblioteca
+                          </button>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>

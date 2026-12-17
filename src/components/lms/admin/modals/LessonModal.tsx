@@ -1,6 +1,7 @@
 import React from 'react';
-import { Video, X, Plus, Trash2, Link as LinkIcon, ExternalLink } from 'lucide-react';
+import { Video, X, Plus, Trash2, Link as LinkIcon, ExternalLink, BookOpen } from 'lucide-react';
 import { TrainingLesson, VideoType, LessonReferenceLink } from '../../../../types/training';
+import { BookSummary } from '../../../../data/bookTypes';
 import { getEmbedVideoUrl, detectVideoType } from '../../../../utils/videoEmbed';
 import { ReaderTheme } from '../../../Navbar';
 
@@ -16,6 +17,7 @@ export interface LessonModalProps {
     durationMinutes: number;
     orderIndex: number;
     referenceLinks: LessonReferenceLink[];
+    complementaryBookId: string;
   };
   setLessonForm: React.Dispatch<
     React.SetStateAction<{
@@ -26,8 +28,10 @@ export interface LessonModalProps {
       durationMinutes: number;
       orderIndex: number;
       referenceLinks: LessonReferenceLink[];
+      complementaryBookId: string;
     }>
   >;
+  books?: BookSummary[];
   onSaveLesson: (e: React.FormEvent) => void;
   isLoading: boolean;
   theme?: ReaderTheme;
@@ -39,6 +43,7 @@ export const LessonModal: React.FC<LessonModalProps> = ({
   editingLesson,
   lessonForm,
   setLessonForm,
+  books = [],
   onSaveLesson,
   isLoading,
   theme = 'dark',
@@ -209,6 +214,39 @@ export const LessonModal: React.FC<LessonModalProps> = ({
               </div>
             </div>
           )}
+
+          {/* Complementary Library Book Section */}
+          <div
+            className={`p-4 rounded-2xl border space-y-2 ${
+              isLight ? 'bg-emerald-50/60 border-emerald-200' : 'bg-emerald-950/20 border-emerald-500/30'
+            }`}
+          >
+            <div>
+              <h4 className="text-xs font-bold font-outfit uppercase tracking-wider flex items-center gap-1.5">
+                <BookOpen className="w-3.5 h-3.5 text-emerald-500" />
+                <span>Livro Complementar da Biblioteca</span>
+              </h4>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Vincule uma obra da Biblioteca LUMI como leitura complementar específica desta aula.
+              </p>
+            </div>
+            <select
+              value={lessonForm.complementaryBookId}
+              onChange={(e) => setLessonForm({ ...lessonForm, complementaryBookId: e.target.value })}
+              className={`w-full px-3.5 py-2 rounded-xl text-sm border focus:outline-none cursor-pointer ${
+                isLight
+                  ? 'bg-white border-emerald-200 text-slate-900'
+                  : 'bg-slate-900/90 border-slate-700 text-slate-100'
+              }`}
+            >
+              <option value="">Nenhum livro associado</option>
+              {books.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.titlePt} ({b.author})
+                </option>
+              ))}
+            </select>
+          </div>
 
           {/* Reference Links Section */}
           <div

@@ -298,6 +298,7 @@ export function getDatabase(customDbPath?: string): DatabaseSync {
       duration_minutes INTEGER DEFAULT 15,
       order_index INTEGER NOT NULL DEFAULT 0,
       reference_links_json TEXT NOT NULL DEFAULT '[]',
+      complementary_book_id TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -428,6 +429,13 @@ export function getDatabase(customDbPath?: string): DatabaseSync {
   if (!lessonColNames.has('reference_links_json')) {
     try {
       db.exec(`ALTER TABLE training_lessons ADD COLUMN reference_links_json TEXT NOT NULL DEFAULT '[]'`);
+    } catch {
+      // ignore
+    }
+  }
+  if (!lessonColNames.has('complementary_book_id')) {
+    try {
+      db.exec(`ALTER TABLE training_lessons ADD COLUMN complementary_book_id TEXT`);
     } catch {
       // ignore
     }

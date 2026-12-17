@@ -8,8 +8,10 @@ import {
   Edit2,
   Trash2,
   Link as LinkIcon,
+  BookOpen,
 } from 'lucide-react';
 import { Training, TrainingLesson } from '../../../../types/training';
+import { BookSummary } from '../../../../data/bookTypes';
 import { ReaderTheme } from '../../../Navbar';
 
 export interface LessonsTabProps {
@@ -17,6 +19,7 @@ export interface LessonsTabProps {
   selectedTrainingForLessons: string;
   onSelectTraining: (trainingId: string) => void;
   lessonsList: TrainingLesson[];
+  books?: BookSummary[];
   onOpenCreateLesson: () => void;
   onOpenEditLesson: (lesson: TrainingLesson) => void;
   onDeleteLesson: (lessonId: string, title: string) => void;
@@ -29,6 +32,7 @@ export const LessonsTab: React.FC<LessonsTabProps> = ({
   selectedTrainingForLessons,
   onSelectTraining,
   lessonsList,
+  books = [],
   onOpenCreateLesson,
   onOpenEditLesson,
   onDeleteLesson,
@@ -145,6 +149,20 @@ export const LessonsTab: React.FC<LessonsTabProps> = ({
                         <ExternalLink className="w-3 h-3" />
                         <span>Link original</span>
                       </a>
+                      {lesson.complementaryBookId && (
+                        <span
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[10px] font-semibold"
+                          title={
+                            books.find((b) => b.id === lesson.complementaryBookId)?.titlePt ||
+                            'Livro da biblioteca vinculado'
+                          }
+                        >
+                          <BookOpen className="w-3 h-3" />
+                          <span className="max-w-[160px] truncate">
+                            {books.find((b) => b.id === lesson.complementaryBookId)?.titlePt || 'Livro vinculado'}
+                          </span>
+                        </span>
+                      )}
                       {lesson.referenceLinks && lesson.referenceLinks.length > 0 && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-400 border border-indigo-500/30 text-[10px] font-semibold">
                           <LinkIcon className="w-3 h-3" />

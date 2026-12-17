@@ -124,6 +124,7 @@ export const LmsAdminDashboard: React.FC<LmsAdminDashboardProps> = ({
     durationMinutes: number;
     orderIndex: number;
     referenceLinks: LessonReferenceLink[];
+    complementaryBookId: string;
   }>({
     title: '',
     description: '',
@@ -132,6 +133,7 @@ export const LmsAdminDashboard: React.FC<LmsAdminDashboardProps> = ({
     durationMinutes: 20,
     orderIndex: 1,
     referenceLinks: [],
+    complementaryBookId: '',
   });
 
   // Students State
@@ -597,6 +599,7 @@ export const LmsAdminDashboard: React.FC<LmsAdminDashboardProps> = ({
       durationMinutes: 20,
       orderIndex: lessonsList.length + 1,
       referenceLinks: [],
+      complementaryBookId: '',
     });
     setShowLessonModal(true);
   };
@@ -611,6 +614,7 @@ export const LmsAdminDashboard: React.FC<LmsAdminDashboardProps> = ({
       durationMinutes: lesson.durationMinutes,
       orderIndex: lesson.orderIndex,
       referenceLinks: lesson.referenceLinks ? [...lesson.referenceLinks] : [],
+      complementaryBookId: lesson.complementaryBookId || '',
     });
     setShowLessonModal(true);
   };
@@ -1225,6 +1229,7 @@ export const LmsAdminDashboard: React.FC<LmsAdminDashboardProps> = ({
             }
           }}
           lessonsList={lessonsList}
+          books={books}
           onOpenCreateLesson={handleOpenCreateLesson}
           onOpenEditLesson={handleOpenEditLesson}
           onDeleteLesson={handleDeleteLesson}
@@ -1333,6 +1338,7 @@ export const LmsAdminDashboard: React.FC<LmsAdminDashboardProps> = ({
         editingLesson={editingLesson}
         lessonForm={lessonForm}
         setLessonForm={setLessonForm}
+        books={books}
         onSaveLesson={handleSaveLesson}
         isLoading={isLoading}
         theme={theme}
@@ -1342,6 +1348,7 @@ export const LmsAdminDashboard: React.FC<LmsAdminDashboardProps> = ({
         lesson={previewingLesson}
         onClose={() => setPreviewingLesson(null)}
         trainingTitle={trainings.find((t) => t.id === selectedTrainingForLessons)?.title}
+        books={books}
         theme={theme}
       />
 

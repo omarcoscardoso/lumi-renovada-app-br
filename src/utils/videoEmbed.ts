@@ -41,7 +41,11 @@ export function getEmbedVideoUrl(url: string, type?: VideoType): string {
     else if (shortsMatch && shortsMatch[1]) videoId = shortsMatch[1];
 
     if (videoId) {
-      return `https://www.youtube.com/embed/${videoId}?rel=0&modestbranding=1&enablejsapi=1`;
+      const originParam =
+        typeof window !== 'undefined' && window.location?.origin
+          ? `&origin=${encodeURIComponent(window.location.origin)}`
+          : '';
+      return `https://www.youtube.com/embed/${videoId}?rel=0&modestbranding=1&enablejsapi=1${originParam}`;
     }
   }
 

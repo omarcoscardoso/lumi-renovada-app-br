@@ -42,6 +42,7 @@ export interface TrainingLesson {
   durationMinutes: number;
   orderIndex: number;
   referenceLinks?: LessonReferenceLink[];
+  complementaryBookId?: string | null;
   isCompleted?: boolean;
   auditInfo?: {
     secondsWatched?: number;
