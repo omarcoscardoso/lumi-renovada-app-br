@@ -39,6 +39,7 @@ import {
   getStoredAutoplayPreference,
   hasLessonReachedFullWatch,
   setStoredAutoplayPreference,
+  shouldCountDwellTime,
   shouldStartAutoplayCountdown,
   shouldTriggerAutoComplete,
 } from '../../utils/lessonAutoplay';
@@ -114,10 +115,12 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
   const [dwellSeconds, setDwellSeconds] = useState<number>(0);
   const [isUnlocked, setIsUnlocked] = useState<boolean>(false);
   const [isPausedByInactivity, setIsPausedByInactivity] = useState<boolean>(false);
+  const [hasDrivePlaybackStarted, setHasDrivePlaybackStarted] = useState<boolean>(false);
   const [reachedFullWatchLessonId, setReachedFullWatchLessonId] = useState<string | null>(null);
   const [autoplayEnabled, setAutoplayEnabled] = useState<boolean>(() => getStoredAutoplayPreference());
   const [autoplayCountdown, setAutoplayCountdown] = useState<number | null>(null);
   const [shouldAutoplayVideo, setShouldAutoplayVideo] = useState<boolean>(false);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const ytPlayerRef = useRef<any>(null);
   const ytApiConnectedRef = useRef<boolean>(false);
   const watchSecondsRef = useRef<number>(0);
@@ -172,6 +175,7 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
   useEffect(() => {
     setReachedFullWatchLessonId(null);
     setAutoplayCountdown(null);
+    setHasDrivePlaybackStarted(false);
     autoCompleteRequestedLessonIdRef.current = null;
   }, [activeLesson?.id]);
 
@@ -196,6 +200,7 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
     setWatchPercent(0);
     setDwellSeconds(0);
     setIsPausedByInactivity(false);
+    setHasDrivePlaybackStarted(false);
     watchSecondsRef.current = 0;
     ytApiConnectedRef.current = false;
 
@@ -347,15 +352,54 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
       };
     }
 
-    // 2. Google Drive / Outros (Presença Ativa com detecção de foco da página)
-    const handleVisibility = () => {
-      setIsPausedByInactivity(document.hidden);
+    // 2. Google Drive / Outros (Presença Ativa com detecção de play no iframe e foco da página)
+    const requiresPlayInteraction =
+      activeLesson.videoType === 'google_drive' && Boolean(activeLesson.videoUrl?.trim());
+    let hasStartedPlayback = !requiresPlayInteraction;
+    let blurCheckTimeout: ReturnType<typeof setTimeout> | null = null;
+
+    if (!requiresPlayInteraction) {
+      setHasDrivePlaybackStarted(true);
+    }
+
+    const markDrivePlaybackStarted = () => {
+      if (hasStartedPlayback || document.hidden) return;
+      if (iframeRef.current && document.activeElement === iframeRef.current) {
+        hasStartedPlayback = true;
+        setHasDrivePlaybackStarted(true);
+      }
     };
 
+    const handleWindowBlur = () => {
+      if (hasStartedPlayback || document.hidden) return;
+      markDrivePlaybackStarted();
+      // Alguns navegadores atualizam document.activeElement no próximo tick após o blur
+      blurCheckTimeout = setTimeout(markDrivePlaybackStarted, 0);
+    };
+
+    const handleVisibility = () => {
+      if (hasStartedPlayback) {
+        setIsPausedByInactivity(document.hidden);
+      }
+    };
+
+    if (requiresPlayInteraction) {
+      window.addEventListener('blur', handleWindowBlur);
+    }
     document.addEventListener('visibilitychange', handleVisibility);
 
     intervalRef.current = setInterval(() => {
-      if (document.hidden) {
+      if (requiresPlayInteraction && !hasStartedPlayback) {
+        return;
+      }
+
+      if (
+        !shouldCountDwellTime({
+          requiresPlayInteraction,
+          hasStartedPlayback,
+          isDocumentHidden: document.hidden,
+        })
+      ) {
         setIsPausedByInactivity(true);
         return;
       }
@@ -378,6 +422,12 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
     }, 1000);
 
     return () => {
+      if (requiresPlayInteraction) {
+        window.removeEventListener('blur', handleWindowBlur);
+      }
+      if (blurCheckTimeout) {
+        clearTimeout(blurCheckTimeout);
+      }
       document.removeEventListener('visibilitychange', handleVisibility);
       if (intervalRef.current) {
         clearInterval(intervalRef.current);
@@ -782,6 +832,7 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
               ) : embedUrl ? (
                 <div key={embedUrl} className="w-full h-full">
                   <iframe
+                    ref={iframeRef}
                     id={`yt-player-${activeLesson.id}`}
                     src={embedUrl}
                     title={activeLesson.title}
@@ -1056,6 +1107,8 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                         <p className={`text-[11px] line-clamp-2 sm:line-clamp-none ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
                           {activeLesson.videoType === 'youtube'
                             ? 'Assista ao vídeo no player acima (mínimo 80%) para liberar a conclusão.'
+                            : activeLesson.videoType === 'google_drive' && !hasDrivePlaybackStarted && Boolean(embedUrl)
+                            ? 'Dê play no vídeo acima para iniciar a contagem da auditoria de visualização.'
                             : 'Mantenha a aula aberta e ativa nesta aba para liberar a conclusão.'}
                         </p>
                       </div>
@@ -1074,7 +1127,11 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                           isLight ? 'text-slate-400' : 'text-slate-500'
                         }`}
                       >
-                        {isUnlocked ? 'Desbloqueado' : 'Mínimo 80%'}
+                        {isUnlocked
+                          ? 'Desbloqueado'
+                          : activeLesson.videoType === 'google_drive' && !hasDrivePlaybackStarted && Boolean(embedUrl)
+                          ? 'Aguardando Play'
+                          : 'Mínimo 80%'}
                       </p>
                     </div>
                   </div>

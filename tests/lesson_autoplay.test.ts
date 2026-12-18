@@ -6,6 +6,7 @@ import {
   getStoredAutoplayPreference,
   hasLessonReachedFullWatch,
   setStoredAutoplayPreference,
+  shouldCountDwellTime,
   shouldStartAutoplayCountdown,
   shouldTriggerAutoComplete,
 } from '../src/utils/lessonAutoplay';
@@ -175,6 +176,44 @@ describe('Autoplay de Aulas (LmsTrainingPlayer)', () => {
     expect(hasLessonReachedFullWatch('lesson-1', 'lesson-2')).toBe(false);
     expect(hasLessonReachedFullWatch(null, 'lesson-2')).toBe(false);
     expect(hasLessonReachedFullWatch('lesson-1', null)).toBe(false);
+  });
+
+  it('deve aguardar o play em vídeos do Google Drive antes de iniciar a contagem de auditoria', () => {
+    // Antes de dar play: não conta
+    expect(
+      shouldCountDwellTime({
+        requiresPlayInteraction: true,
+        hasStartedPlayback: false,
+        isDocumentHidden: false,
+      })
+    ).toBe(false);
+
+    // Após dar play com aba visível: conta normalmente
+    expect(
+      shouldCountDwellTime({
+        requiresPlayInteraction: true,
+        hasStartedPlayback: true,
+        isDocumentHidden: false,
+      })
+    ).toBe(true);
+
+    // Após dar play, mas aba em segundo plano: pausa contagem
+    expect(
+      shouldCountDwellTime({
+        requiresPlayInteraction: true,
+        hasStartedPlayback: true,
+        isDocumentHidden: true,
+      })
+    ).toBe(false);
+
+    // Aula sem vídeo embarcado (não exige play): conta quando aba visível
+    expect(
+      shouldCountDwellTime({
+        requiresPlayInteraction: false,
+        hasStartedPlayback: false,
+        isDocumentHidden: false,
+      })
+    ).toBe(true);
   });
 
   it('deve adicionar autoplay=1 na URL de embed do YouTube somente quando solicitado', () => {
