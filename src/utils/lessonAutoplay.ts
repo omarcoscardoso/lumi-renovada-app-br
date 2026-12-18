@@ -1,0 +1,98 @@
+import { TrainingLesson } from '../types/training';
+
+export const AUTOPLAY_COUNTDOWN_SECONDS = 5;
+export const AUTOPLAY_STORAGE_KEY = 'lumi_lms_autoplay_enabled';
+
+/**
+ * Reads the persisted Autoplay preference from localStorage.
+ * Defaults to `true` when unavailable or unset.
+ */
+export function getStoredAutoplayPreference(): boolean {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return true;
+    }
+    const stored = window.localStorage.getItem(AUTOPLAY_STORAGE_KEY);
+    if (stored === null) return true;
+    return stored === 'true';
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Persists the user's Autoplay preference in localStorage.
+ */
+export function setStoredAutoplayPreference(enabled: boolean): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return;
+    }
+    window.localStorage.setItem(AUTOPLAY_STORAGE_KEY, String(enabled));
+  } catch {
+    // Ignore storage quota or private mode errors
+  }
+}
+
+/**
+ * Returns the next lesson in sequence after `activeLessonId`, or `null` if none exists.
+ */
+export function getNextLesson(
+  lessons: TrainingLesson[],
+  activeLessonId: string
+): TrainingLesson | null {
+  if (!lessons || lessons.length === 0 || !activeLessonId) return null;
+  const currentIndex = lessons.findIndex((lesson) => lesson.id === activeLessonId);
+  if (currentIndex < 0 || currentIndex >= lessons.length - 1) {
+    return null;
+  }
+  return lessons[currentIndex + 1];
+}
+
+/**
+ * Verifies that the 100% completion signal belongs strictly to the currently active lesson,
+ * preventing stale completion state from leaking into the next lesson during transitions.
+ */
+export function hasLessonReachedFullWatch(
+  reachedFullWatchLessonId: string | null,
+  activeLessonId?: string | null
+): boolean {
+  return Boolean(
+    reachedFullWatchLessonId &&
+    activeLessonId &&
+    reachedFullWatchLessonId === activeLessonId
+  );
+}
+
+/**
+ * Determines whether a lesson should be automatically marked as completed
+ * upon reaching 100% playback/display during the active session.
+ */
+export function shouldTriggerAutoComplete(params: {
+  watchPercent: number;
+  isCompleted: boolean;
+  autoplayEnabled: boolean;
+  alreadyTriggered: boolean;
+}): boolean {
+  return (
+    params.autoplayEnabled &&
+    params.watchPercent >= 100 &&
+    !params.isCompleted &&
+    !params.alreadyTriggered
+  );
+}
+
+/**
+ * Determines whether the 5-second countdown to the next lesson should start.
+ */
+export function shouldStartAutoplayCountdown(params: {
+  autoplayEnabled: boolean;
+  reachedFullWatch: boolean;
+  nextLesson: TrainingLesson | null;
+}): boolean {
+  return Boolean(
+    params.autoplayEnabled &&
+    params.reachedFullWatch &&
+    params.nextLesson
+  );
+}

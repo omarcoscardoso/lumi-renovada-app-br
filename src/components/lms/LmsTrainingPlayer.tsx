@@ -23,6 +23,8 @@ import {
   AlertTriangle,
   Check,
   Link as LinkIcon,
+  SkipForward,
+  X,
 } from 'lucide-react';
 import { Training, TrainingLesson, UserCertificate, VerificationMethod } from '../../types/training';
 import { BookSummary } from '../../data/bookTypes';
@@ -31,6 +33,15 @@ import {
   getEmbedVideoUrl,
   isDirectVideoUrl,
 } from '../../utils/videoEmbed';
+import {
+  AUTOPLAY_COUNTDOWN_SECONDS,
+  getNextLesson,
+  getStoredAutoplayPreference,
+  hasLessonReachedFullWatch,
+  setStoredAutoplayPreference,
+  shouldStartAutoplayCountdown,
+  shouldTriggerAutoComplete,
+} from '../../utils/lessonAutoplay';
 import { useAuth } from '../../context/AuthContext';
 import { formatWorkload } from '../../utils/workloadFormat';
 
@@ -103,10 +114,15 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
   const [dwellSeconds, setDwellSeconds] = useState<number>(0);
   const [isUnlocked, setIsUnlocked] = useState<boolean>(false);
   const [isPausedByInactivity, setIsPausedByInactivity] = useState<boolean>(false);
+  const [reachedFullWatchLessonId, setReachedFullWatchLessonId] = useState<string | null>(null);
+  const [autoplayEnabled, setAutoplayEnabled] = useState<boolean>(() => getStoredAutoplayPreference());
+  const [autoplayCountdown, setAutoplayCountdown] = useState<number | null>(null);
+  const [shouldAutoplayVideo, setShouldAutoplayVideo] = useState<boolean>(false);
   const ytPlayerRef = useRef<any>(null);
   const ytApiConnectedRef = useRef<boolean>(false);
   const watchSecondsRef = useRef<number>(0);
   const intervalRef = useRef<any>(null);
+  const autoCompleteRequestedLessonIdRef = useRef<string | null>(null);
 
   // Sincroniza estado se o objeto training mudar externamente
   useEffect(() => {
@@ -147,6 +163,17 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
 
   const activeLesson = lessons.find((l) => l.id === activeLessonId) || lessons[0];
   const activeLessonIndex = lessons.findIndex((l) => l.id === activeLesson?.id);
+  const nextLesson = useMemo(
+    () => (activeLesson ? getNextLesson(lessons, activeLesson.id) : null),
+    [lessons, activeLesson?.id]
+  );
+
+  // Reseta estado de autoplay e conclusão automática ao trocar de aula
+  useEffect(() => {
+    setReachedFullWatchLessonId(null);
+    setAutoplayCountdown(null);
+    autoCompleteRequestedLessonIdRef.current = null;
+  }, [activeLesson?.id]);
 
   // Target dwell time: e.g. 50% da duração da aula (clamped entre 20s e 300s)
   const targetDwellSeconds = useMemo(() => {
@@ -204,17 +231,19 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
         const iframeId = `yt-player-${activeLesson.id}`;
 
         try {
-          if (ytPlayerRef.current && typeof ytPlayerRef.current.destroy === 'function') {
-            ytPlayerRef.current.destroy();
-          }
+          // Não chamamos destroy() em iframes gerenciados pelo React pois o YT API
+          // substitui o nó <iframe> no DOM, causando NotFoundError no unmount do React.
+          ytPlayerRef.current = null;
 
           ytPlayerRef.current = new (window as any).YT.Player(iframeId, {
             events: {
               onReady: () => {
+                if (!isSubscribed) return;
                 ytApiConnectedRef.current = true;
                 stopFallbackTimer();
               },
               onStateChange: (event: any) => {
+                if (!isSubscribed) return;
                 ytApiConnectedRef.current = true;
                 stopFallbackTimer();
 
@@ -223,7 +252,7 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                   setIsPausedByInactivity(false);
                   if (!intervalRef.current) {
                     intervalRef.current = setInterval(() => {
-                      if (!ytPlayerRef.current || typeof ytPlayerRef.current.getCurrentTime !== 'function') return;
+                      if (!isSubscribed || !ytPlayerRef.current || typeof ytPlayerRef.current.getCurrentTime !== 'function') return;
                       const total = Number(ytPlayerRef.current.getDuration?.() || 0);
                       // Aguarda metadados reais do vídeo antes de calcular percentual
                       if (!Number.isFinite(total) || total <= 0) return;
@@ -245,6 +274,13 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                       ) {
                         setIsUnlocked(true);
                       }
+
+                      // Ao atingir 100% de visualização, aciona fluxo de conclusão/autoplay
+                      if (effectivePct >= 100) {
+                        setWatchPercent(100);
+                        setIsUnlocked(true);
+                        setReachedFullWatchLessonId(activeLesson.id);
+                      }
                     }, 1000);
                   }
                 } else {
@@ -259,6 +295,7 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                     if (total > 0 && (watchedPct >= 75 || total <= 10)) {
                       setWatchPercent(100);
                       setIsUnlocked(true);
+                      setReachedFullWatchLessonId(activeLesson.id);
                     }
                   }
                 }
@@ -287,6 +324,10 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
             if (pct >= 80) {
               setIsUnlocked(true);
             }
+            if (pct >= 100) {
+              stopFallbackTimer();
+              setReachedFullWatchLessonId(activeLesson.id);
+            }
           } else {
             setIsPausedByInactivity(true);
           }
@@ -301,13 +342,8 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
           clearInterval(intervalRef.current);
           intervalRef.current = null;
         }
-        if (ytPlayerRef.current && typeof ytPlayerRef.current.destroy === 'function') {
-          try {
-            ytPlayerRef.current.destroy();
-          } catch {
-            // ignore
-          }
-        }
+        // Libera apenas a referência sem mutar o DOM do <iframe> gerenciado pelo React
+        ytPlayerRef.current = null;
       };
     }
 
@@ -331,6 +367,11 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
         setWatchPercent(pct);
         if (next >= targetDwellSeconds) {
           setIsUnlocked(true);
+          setReachedFullWatchLessonId(activeLesson.id);
+          if (intervalRef.current) {
+            clearInterval(intervalRef.current);
+            intervalRef.current = null;
+          }
         }
         return next;
       });
@@ -345,12 +386,19 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
     };
   }, [activeLesson?.id, activeLesson?.isCompleted, activeLesson?.videoType, activeLesson?.videoUrl, activeLesson?.durationMinutes, targetDwellSeconds]);
 
-  const handleToggleComplete = async (lessonId: string, bypass = false) => {
+  const handleToggleComplete = async (
+    lessonId: string,
+    bypass = false,
+    options?: { forceUnlocked?: boolean; watchPercentOverride?: number }
+  ) => {
     if (isUpdating) return;
     const target = lessons.find((l) => l.id === lessonId);
     if (!target) return;
 
-    if (!target.isCompleted && !isUnlocked && !isAdmin && !bypass) {
+    const effectivelyUnlocked = isUnlocked || Boolean(options?.forceUnlocked);
+    const effectiveWatchPercent = options?.watchPercentOverride ?? watchPercent;
+
+    if (!target.isCompleted && !effectivelyUnlocked && !isAdmin && !bypass) {
       return;
     }
 
@@ -358,19 +406,22 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
     try {
       const verifiedVia: VerificationMethod = isAdmin && bypass
         ? 'admin_manual'
-        : target.videoType === 'youtube' && watchPercent >= 80
+        : target.videoType === 'youtube' && effectiveWatchPercent >= 80
         ? 'youtube_api'
         : 'active_dwell_timer';
 
       const durationSeconds = (target.durationMinutes || 10) * 60;
       const secondsWatched = target.videoType === 'youtube'
-        ? Math.round(watchSecondsRef.current || (durationSeconds * (watchPercent / 100)))
-        : dwellSeconds;
+        ? Math.round(watchSecondsRef.current || (durationSeconds * (effectiveWatchPercent / 100)))
+        : Math.max(dwellSeconds, Math.round(watchSecondsRef.current || 0));
 
       const res = await onToggleLessonProgress(lessonId, {
         secondsWatched,
         durationSeconds,
-        watchPercent: isUnlocked || target.isCompleted ? Math.max(watchPercent, 80) : watchPercent,
+        watchPercent:
+          effectivelyUnlocked || target.isCompleted
+            ? Math.max(effectiveWatchPercent, 80)
+            : effectiveWatchPercent,
         verifiedVia,
       });
 
@@ -399,19 +450,115 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
     }
   };
 
+  // Autoplay: ao atingir 100% de exibição da aula ATUAL, marca como concluída e inicia contador de 5s
+  useEffect(() => {
+    if (!activeLesson || !hasLessonReachedFullWatch(reachedFullWatchLessonId, activeLesson.id)) {
+      return;
+    }
+
+    if (
+      shouldTriggerAutoComplete({
+        watchPercent: 100,
+        isCompleted: Boolean(activeLesson.isCompleted),
+        autoplayEnabled,
+        alreadyTriggered: autoCompleteRequestedLessonIdRef.current === activeLesson.id,
+      })
+    ) {
+      autoCompleteRequestedLessonIdRef.current = activeLesson.id;
+      void handleToggleComplete(activeLesson.id, false, {
+        forceUnlocked: true,
+        watchPercentOverride: 100,
+      });
+    }
+
+    if (
+      shouldStartAutoplayCountdown({
+        autoplayEnabled,
+        reachedFullWatch: true,
+        nextLesson,
+      })
+    ) {
+      setAutoplayCountdown(AUTOPLAY_COUNTDOWN_SECONDS);
+    }
+  }, [reachedFullWatchLessonId, activeLesson?.id, autoplayEnabled, nextLesson?.id]);
+
+  // Contador regressivo de 5 segundos para avançar automaticamente à próxima aula
+  useEffect(() => {
+    if (autoplayCountdown === null) return;
+
+    if (!autoplayEnabled || !nextLesson) {
+      setAutoplayCountdown(null);
+      return;
+    }
+
+    if (autoplayCountdown <= 0) {
+      setAutoplayCountdown(null);
+      setReachedFullWatchLessonId(null);
+      setShouldAutoplayVideo(true);
+      setActiveLessonId(nextLesson.id);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      setAutoplayCountdown((prev) => (prev !== null ? prev - 1 : null));
+    }, 1000);
+
+    return () => clearTimeout(timer);
+  }, [autoplayCountdown, autoplayEnabled, nextLesson?.id]);
+
+  const handleToggleAutoplay = () => {
+    setAutoplayEnabled((prev) => {
+      const next = !prev;
+      setStoredAutoplayPreference(next);
+      if (!next) {
+        setAutoplayCountdown(null);
+      }
+      return next;
+    });
+  };
+
+  const handleAdvanceNow = () => {
+    if (!nextLesson) return;
+    setAutoplayCountdown(null);
+    setReachedFullWatchLessonId(null);
+    setShouldAutoplayVideo(true);
+    setActiveLessonId(nextLesson.id);
+  };
+
+  const handleCancelAutoplayCountdown = () => {
+    setAutoplayCountdown(null);
+  };
+
+  const handleSelectLesson = (lessonId: string) => {
+    setAutoplayCountdown(null);
+    setReachedFullWatchLessonId(null);
+    setShouldAutoplayVideo(false);
+    setActiveLessonId(lessonId);
+  };
+
   const handleNextLesson = () => {
     if (activeLessonIndex < lessons.length - 1) {
+      setAutoplayCountdown(null);
+      setReachedFullWatchLessonId(null);
+      setShouldAutoplayVideo(false);
       setActiveLessonId(lessons[activeLessonIndex + 1].id);
     }
   };
 
   const handlePrevLesson = () => {
     if (activeLessonIndex > 0) {
+      setAutoplayCountdown(null);
+      setReachedFullWatchLessonId(null);
+      setShouldAutoplayVideo(false);
       setActiveLessonId(lessons[activeLessonIndex - 1].id);
     }
   };
 
-  const embedUrl = activeLesson ? getEmbedVideoUrl(activeLesson.videoUrl, activeLesson.videoType) : '';
+  const embedUrl = activeLesson
+    ? getEmbedVideoUrl(activeLesson.videoUrl, activeLesson.videoType, {
+        autoplay: shouldAutoplayVideo,
+      })
+    : '';
   const isDirect = activeLesson ? isDirectVideoUrl(activeLesson.videoUrl) : false;
 
   const totalCompleted = lessons.filter((l) => l.isCompleted).length;
@@ -617,29 +764,32 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                   onTimeUpdate={(e) => {
                     const video = e.currentTarget;
                     if (video.duration > 0) {
-                      const pct = Math.min(100, Math.round((video.currentTime / video.duration) * 100));
-                      setWatchPercent(pct);
+                      watchSecondsRef.current = Math.round(video.currentTime);
+                      const pct = Math.min(99, Math.round((video.currentTime / video.duration) * 100));
+                      setWatchPercent((prev) => Math.max(prev, pct));
                       if (pct >= 80) setIsUnlocked(true);
                     }
                   }}
                   onEnded={() => {
                     setWatchPercent(100);
                     setIsUnlocked(true);
+                    setReachedFullWatchLessonId(activeLesson.id);
                   }}
                 >
                   <source src={embedUrl} />
                   Seu navegador não suporta reprodução direta deste vídeo.
                 </video>
               ) : embedUrl ? (
-                <iframe
-                  id={`yt-player-${activeLesson.id}`}
-                  key={embedUrl}
-                  src={embedUrl}
-                  title={activeLesson.title}
-                  className="w-full h-full border-0"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                  allowFullScreen
-                />
+                <div key={embedUrl} className="w-full h-full">
+                  <iframe
+                    id={`yt-player-${activeLesson.id}`}
+                    src={embedUrl}
+                    title={activeLesson.title}
+                    className="w-full h-full border-0"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    allowFullScreen
+                  />
+                </div>
               ) : (
                 <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 p-6 text-center space-y-3">
                   <Play className="w-12 h-12 text-slate-500 stroke-[1.5]" />
@@ -657,6 +807,89 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                 <p className="text-sm font-outfit font-semibold text-white">
                   Selecione uma aula na coluna ao lado para iniciar.
                 </p>
+              </div>
+            )}
+
+            {/* Overlay de Autoplay com Contador Regressivo de 5 segundos */}
+            {autoplayCountdown !== null && nextLesson && (
+              <div
+                role="dialog"
+                aria-live="polite"
+                aria-label="Próxima aula em contagem regressiva"
+                className="absolute inset-0 z-20 flex flex-col items-center justify-center p-4 sm:p-6 bg-slate-950/90 backdrop-blur-md text-white text-center animate-fade-in"
+              >
+                <div className="max-w-md w-full space-y-4">
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold font-outfit uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Aula concluída!</span>
+                  </div>
+
+                  {/* Indicador circular de contagem regressiva */}
+                  <div className="relative w-20 h-20 mx-auto flex items-center justify-center">
+                    <svg className="w-20 h-20 -rotate-90" viewBox="0 0 80 80">
+                      <circle
+                        cx="40"
+                        cy="40"
+                        r="34"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="5"
+                        className="text-slate-700/70"
+                      />
+                      <circle
+                        cx="40"
+                        cy="40"
+                        r="34"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="5"
+                        strokeLinecap="round"
+                        strokeDasharray={2 * Math.PI * 34}
+                        strokeDashoffset={
+                          2 *
+                          Math.PI *
+                          34 *
+                          (1 - Math.max(0, autoplayCountdown) / AUTOPLAY_COUNTDOWN_SECONDS)
+                        }
+                        className="text-blue-400 transition-all duration-700 ease-linear"
+                      />
+                    </svg>
+                    <span className="absolute text-2xl font-mono font-extrabold text-white">
+                      {autoplayCountdown}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1">
+                    <p className="text-xs font-outfit font-semibold uppercase tracking-wider text-blue-300">
+                      Próxima aula em {autoplayCountdown}s
+                    </p>
+                    <h3 className="text-base sm:text-lg font-extrabold font-outfit text-white line-clamp-2">
+                      {activeLessonIndex + 2}. {nextLesson.title}
+                    </h3>
+                    <p className="text-[11px] text-slate-400 font-sans">
+                      Aula {activeLessonIndex + 2} de {lessons.length} • {nextLesson.durationMinutes} min
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-center gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={handleCancelAutoplayCountdown}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold font-outfit bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-600/70 transition-all cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>Cancelar</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAdvanceNow}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold font-outfit bg-blue-600 hover:bg-blue-500 text-white shadow-lg shadow-blue-600/30 transition-all cursor-pointer active:scale-95"
+                    >
+                      <SkipForward className="w-3.5 h-3.5" />
+                      <span>Assistir agora</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -965,9 +1198,9 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                 </div>
               )}
 
-              {/* Navegação Entre Aulas (Anterior / Próxima) */}
+              {/* Navegação Entre Aulas (Anterior / Autoplay / Próxima) */}
               <div
-                className={`pt-2 flex items-center justify-between border-t text-xs ${
+                className={`pt-2 flex flex-wrap items-center justify-between gap-2 border-t text-xs ${
                   isLight ? 'border-slate-100' : 'border-slate-700/60'
                 }`}
               >
@@ -984,13 +1217,54 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                   <span>Aula Anterior</span>
                 </button>
 
-                <span
-                  className={`text-[11px] font-mono hidden sm:inline ${
-                    isLight ? 'text-slate-500' : 'text-slate-400'
-                  }`}
-                >
-                  {activeLessonIndex + 1} de {lessons.length} aulas
-                </span>
+                <div className="flex items-center gap-3">
+                  <span
+                    className={`text-[11px] font-mono hidden md:inline ${
+                      isLight ? 'text-slate-500' : 'text-slate-400'
+                    }`}
+                  >
+                    {activeLessonIndex + 1} de {lessons.length} aulas
+                  </span>
+
+                  {/* Toggle de Autoplay */}
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={autoplayEnabled}
+                    onClick={handleToggleAutoplay}
+                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-[11px] font-outfit font-bold transition-all cursor-pointer ${
+                      autoplayEnabled
+                        ? isLight
+                          ? 'bg-blue-50 border-blue-200 text-blue-700'
+                          : 'bg-blue-500/15 border-blue-500/40 text-blue-300'
+                        : isLight
+                        ? 'bg-slate-100 border-slate-200 text-slate-500'
+                        : 'bg-slate-800/70 border-slate-700 text-slate-400'
+                    }`}
+                    title={
+                      autoplayEnabled
+                        ? 'Autoplay ativado: ao concluir 100%, marca a aula e avança em 5s'
+                        : 'Autoplay desativado'
+                    }
+                  >
+                    <span>Autoplay</span>
+                    <span
+                      className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                        autoplayEnabled
+                          ? 'bg-blue-600'
+                          : isLight
+                          ? 'bg-slate-300'
+                          : 'bg-slate-600'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                          autoplayEnabled ? 'translate-x-3.5' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </span>
+                  </button>
+                </div>
 
                 <button
                   onClick={handleNextLesson}
@@ -1299,7 +1573,7 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                     return (
                       <div
                         key={lesson.id}
-                        onClick={() => setActiveLessonId(lesson.id)}
+                        onClick={() => handleSelectLesson(lesson.id)}
                         className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-3 group ${
                           isActive
                             ? isLight
