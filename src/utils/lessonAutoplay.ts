@@ -96,3 +96,18 @@ export function shouldStartAutoplayCountdown(params: {
     params.nextLesson
   );
 }
+
+/**
+ * Determines whether the active dwell timer (used for Google Drive / non-YT embeds)
+ * should advance on the current tick. Requires the user to initiate playback first
+ * when a video player is embedded, and pauses when the browser tab is hidden.
+ */
+export function shouldCountDwellTime(params: {
+  requiresPlayInteraction: boolean;
+  hasStartedPlayback: boolean;
+  isDocumentHidden: boolean;
+}): boolean {
+  if (params.isDocumentHidden) return false;
+  if (params.requiresPlayInteraction && !params.hasStartedPlayback) return false;
+  return true;
+}
