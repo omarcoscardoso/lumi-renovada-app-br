@@ -13,9 +13,14 @@ export function isDirectVideoUrl(url: string): boolean {
   );
 }
 
-export function getEmbedVideoUrl(url: string, type?: VideoType): string {
+export function getEmbedVideoUrl(
+  url: string,
+  type?: VideoType,
+  options?: { autoplay?: boolean }
+): string {
   if (!url) return '';
   const trimmed = url.trim();
+  const autoplayParam = options?.autoplay ? '&autoplay=1' : '';
 
   // If it's a direct video file (MP4/WebM), return it directly for <video> tag
   if (isDirectVideoUrl(trimmed)) {
@@ -45,7 +50,7 @@ export function getEmbedVideoUrl(url: string, type?: VideoType): string {
         typeof window !== 'undefined' && window.location?.origin
           ? `&origin=${encodeURIComponent(window.location.origin)}`
           : '';
-      return `https://www.youtube.com/embed/${videoId}?rel=0&modestbranding=1&enablejsapi=1${originParam}`;
+      return `https://www.youtube.com/embed/${videoId}?rel=0&modestbranding=1&enablejsapi=1${autoplayParam}${originParam}`;
     }
   }
 
@@ -70,7 +75,7 @@ export function getEmbedVideoUrl(url: string, type?: VideoType): string {
   // 3. Vimeo formats
   const vimeoMatch = trimmed.match(/vimeo\.com\/(?:channels\/(?:\w+\/)?|groups\/([^\/]*)\/videos\/|album\/(\d+)\/video\/|)(\d+)/);
   if (vimeoMatch && vimeoMatch[3]) {
-    return `https://player.vimeo.com/video/${vimeoMatch[3]}?title=0&byline=0&portrait=0`;
+    return `https://player.vimeo.com/video/${vimeoMatch[3]}?title=0&byline=0&portrait=0${autoplayParam}`;
   }
 
   return trimmed;
