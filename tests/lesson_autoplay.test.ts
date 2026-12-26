@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import {
   AUTOPLAY_COUNTDOWN_SECONDS,
   AUTOPLAY_STORAGE_KEY,
+  advanceNativeVideoWatchTick,
   getNextLesson,
   getStoredAutoplayPreference,
   hasLessonReachedFullWatch,
@@ -9,8 +10,13 @@ import {
   shouldCountDwellTime,
   shouldStartAutoplayCountdown,
   shouldTriggerAutoComplete,
+  shouldUnlockOnNativeVideoEnded,
 } from '../src/utils/lessonAutoplay';
-import { getEmbedVideoUrl } from '../src/utils/videoEmbed';
+import {
+  extractGoogleDriveFileId,
+  getEmbedVideoUrl,
+  getGoogleDriveStreamUrl,
+} from '../src/utils/videoEmbed';
 import { TrainingLesson } from '../src/types/training';
 
 const mockLessons: TrainingLesson[] = [
@@ -225,5 +231,91 @@ describe('Autoplay de Aulas (LmsTrainingPlayer)', () => {
     const autoplayEmbed = getEmbedVideoUrl(url, 'youtube', { autoplay: true });
     expect(autoplayEmbed).toContain('/embed/dQw4w9WgXcQ');
     expect(autoplayEmbed).toContain('autoplay=1');
+  });
+
+  it('deve pausar imediatamente a auditoria do vídeo nativo quando o vídeo estiver pausado ou aba oculta', () => {
+    const pausedTick = advanceNativeVideoWatchTick({
+      currentTime: 30,
+      duration: 100,
+      watchedSeconds: 30,
+      isPlaying: false,
+      isDocumentHidden: false,
+    });
+    expect(pausedTick.shouldAdvance).toBe(false);
+    expect(pausedTick.nextWatchedSeconds).toBe(30);
+
+    const hiddenTick = advanceNativeVideoWatchTick({
+      currentTime: 30,
+      duration: 100,
+      watchedSeconds: 30,
+      isPlaying: true,
+      isDocumentHidden: true,
+    });
+    expect(hiddenTick.shouldAdvance).toBe(false);
+    expect(hiddenTick.nextWatchedSeconds).toBe(30);
+
+    const playingTick = advanceNativeVideoWatchTick({
+      currentTime: 31,
+      duration: 100,
+      watchedSeconds: 30,
+      isPlaying: true,
+      isDocumentHidden: false,
+    });
+    expect(playingTick.shouldAdvance).toBe(true);
+    expect(playingTick.nextWatchedSeconds).toBe(31);
+    expect(playingTick.effectivePct).toBe(31);
+    expect(playingTick.shouldUnlock).toBe(false);
+  });
+
+  it('deve aplicar anti-scrubbing na auditoria do vídeo nativo e liberar somente após 80% assistidos', () => {
+    // Usuário adiantou para 95s tendo assistido apenas 10s
+    const scrubbed = advanceNativeVideoWatchTick({
+      currentTime: 95,
+      duration: 100,
+      watchedSeconds: 10,
+      isPlaying: true,
+      isDocumentHidden: false,
+    });
+    expect(scrubbed.effectivePct).toBe(11);
+    expect(scrubbed.shouldUnlock).toBe(false);
+    expect(shouldUnlockOnNativeVideoEnded({ duration: 100, watchedSeconds: 11 })).toBe(false);
+
+    // Usuário assistiu realmente 80s de 100s
+    const unlocked = advanceNativeVideoWatchTick({
+      currentTime: 80,
+      duration: 100,
+      watchedSeconds: 79,
+      isPlaying: true,
+      isDocumentHidden: false,
+    });
+    expect(unlocked.effectivePct).toBe(80);
+    expect(unlocked.shouldUnlock).toBe(true);
+    expect(unlocked.reachedFullWatch).toBe(false);
+
+    // Usuário atingiu 100%
+    const full = advanceNativeVideoWatchTick({
+      currentTime: 100,
+      duration: 100,
+      watchedSeconds: 99,
+      isPlaying: true,
+      isDocumentHidden: false,
+    });
+    expect(full.effectivePct).toBe(100);
+    expect(full.reachedFullWatch).toBe(true);
+    expect(shouldUnlockOnNativeVideoEnded({ duration: 100, watchedSeconds: 80 })).toBe(true);
+  });
+
+  it('deve extrair corretamente o fileId e gerar URL de stream do Google Drive', () => {
+    const fileId = '1A2b3C4d5E6f7G8h9I0jK';
+    expect(extractGoogleDriveFileId(`https://drive.google.com/file/d/${fileId}/view?usp=sharing`)).toBe(fileId);
+    expect(extractGoogleDriveFileId(`https://drive.google.com/file/d/${fileId}/preview`)).toBe(fileId);
+    expect(extractGoogleDriveFileId(`https://drive.google.com/open?id=${fileId}`)).toBe(fileId);
+    expect(getGoogleDriveStreamUrl(`https://drive.google.com/file/d/${fileId}/view`)).toBe(
+      `/api/trainings/drive-stream/${fileId}`
+    );
+
+    // URLs inválidas ou IDs curtos/maliciosos retornam null
+    expect(extractGoogleDriveFileId('https://drive.google.com/file/d/short/view')).toBeNull();
+    expect(getGoogleDriveStreamUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ')).toBeNull();
   });
 });

@@ -111,3 +111,89 @@ export function shouldCountDwellTime(params: {
   if (params.requiresPlayInteraction && !params.hasStartedPlayback) return false;
   return true;
 }
+
+export interface NativeVideoWatchTickInput {
+  currentTime: number;
+  duration: number;
+  watchedSeconds: number;
+  playbackRate?: number;
+  isPlaying: boolean;
+  isDocumentHidden: boolean;
+}
+
+export interface NativeVideoWatchTickResult {
+  shouldAdvance: boolean;
+  nextWatchedSeconds: number;
+  effectivePct: number;
+  shouldUnlock: boolean;
+  reachedFullWatch: boolean;
+}
+
+/**
+ * Advances real watch-time auditing for HTML5 <video> elements (direct videos and
+ * proxied Google Drive streams). Strictly halts when paused, ended, or hidden,
+ * and applies anti-scrubbing by taking min(positionPct, watchedPct).
+ */
+export function advanceNativeVideoWatchTick(
+  input: NativeVideoWatchTickInput
+): NativeVideoWatchTickResult {
+  const {
+    currentTime,
+    duration,
+    watchedSeconds,
+    playbackRate = 1,
+    isPlaying,
+    isDocumentHidden,
+  } = input;
+
+  if (
+    !isPlaying ||
+    isDocumentHidden ||
+    !Number.isFinite(duration) ||
+    duration <= 0 ||
+    !Number.isFinite(currentTime) ||
+    currentTime < 0
+  ) {
+    return {
+      shouldAdvance: false,
+      nextWatchedSeconds: watchedSeconds,
+      effectivePct: 0,
+      shouldUnlock: false,
+      reachedFullWatch: false,
+    };
+  }
+
+  const rate = Math.min(2, Math.max(0.5, Number.isFinite(playbackRate) ? playbackRate : 1));
+  const nextWatchedSeconds = watchedSeconds + rate;
+  const positionPct = Math.min(100, Math.round((currentTime / duration) * 100));
+  const watchedPct = Math.min(100, Math.round((nextWatchedSeconds / duration) * 100));
+  const effectivePct = Math.min(positionPct, watchedPct);
+
+  const shouldUnlock =
+    effectivePct >= 80 ||
+    (duration > 10 && currentTime >= duration - 5 && watchedPct >= 75);
+  const reachedFullWatch = effectivePct >= 100;
+
+  return {
+    shouldAdvance: true,
+    nextWatchedSeconds,
+    effectivePct,
+    shouldUnlock,
+    reachedFullWatch,
+  };
+}
+
+/**
+ * Validates whether an HTML5 <video> `ended` event has enough real watched time
+ * to unlock/complete the lesson (anti-scrubbing).
+ */
+export function shouldUnlockOnNativeVideoEnded(params: {
+  duration: number;
+  watchedSeconds: number;
+}): boolean {
+  const { duration, watchedSeconds } = params;
+  if (!Number.isFinite(duration) || duration <= 0) return false;
+  if (duration <= 10) return true;
+  const watchedPct = Math.round((watchedSeconds / duration) * 100);
+  return watchedPct >= 75;
+}

@@ -13,6 +13,35 @@ export function isDirectVideoUrl(url: string): boolean {
   );
 }
 
+const GOOGLE_DRIVE_FILE_ID_REGEX = /^[a-zA-Z0-9_-]{10,100}$/;
+
+export function extractGoogleDriveFileId(url: string): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+
+  const patterns = [
+    /drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/,
+    /drive\.google\.com\/open\?[^#]*id=([a-zA-Z0-9_-]+)/,
+    /drive\.google\.com\/uc\?[^#]*id=([a-zA-Z0-9_-]+)/,
+    /drive\.usercontent\.google\.com\/download\?[^#]*id=([a-zA-Z0-9_-]+)/,
+  ];
+
+  for (const pattern of patterns) {
+    const match = trimmed.match(pattern);
+    if (match?.[1] && GOOGLE_DRIVE_FILE_ID_REGEX.test(match[1])) {
+      return match[1];
+    }
+  }
+
+  return null;
+}
+
+export function getGoogleDriveStreamUrl(url: string): string | null {
+  const fileId = extractGoogleDriveFileId(url);
+  if (!fileId) return null;
+  return `/api/trainings/drive-stream/${encodeURIComponent(fileId)}`;
+}
+
 export function getEmbedVideoUrl(
   url: string,
   type?: VideoType,
