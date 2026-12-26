@@ -114,6 +114,7 @@ export function shouldCountDwellTime(params: {
 
 export interface NativeVideoWatchTickInput {
   currentTime: number;
+  previousTime?: number;
   duration: number;
   watchedSeconds: number;
   playbackRate?: number;
@@ -124,6 +125,7 @@ export interface NativeVideoWatchTickInput {
 export interface NativeVideoWatchTickResult {
   shouldAdvance: boolean;
   nextWatchedSeconds: number;
+  nextPreviousTime: number;
   effectivePct: number;
   shouldUnlock: boolean;
   reachedFullWatch: boolean;
@@ -132,19 +134,24 @@ export interface NativeVideoWatchTickResult {
 /**
  * Advances real watch-time auditing for HTML5 <video> elements (direct videos and
  * proxied Google Drive streams). Strictly halts when paused, ended, or hidden,
- * and applies anti-scrubbing by taking min(positionPct, watchedPct).
+ * computes exact elapsed playback from `currentTime - previousTime` (immune to
+ * buffering/timer drift), and applies anti-scrubbing by ignoring jumps and taking
+ * min(positionPct, watchedPct).
  */
 export function advanceNativeVideoWatchTick(
   input: NativeVideoWatchTickInput
 ): NativeVideoWatchTickResult {
   const {
     currentTime,
+    previousTime,
     duration,
     watchedSeconds,
     playbackRate = 1,
     isPlaying,
     isDocumentHidden,
   } = input;
+
+  const safeCurrentTime = Number.isFinite(currentTime) && currentTime >= 0 ? currentTime : 0;
 
   if (
     !isPlaying ||
@@ -157,6 +164,7 @@ export function advanceNativeVideoWatchTick(
     return {
       shouldAdvance: false,
       nextWatchedSeconds: watchedSeconds,
+      nextPreviousTime: safeCurrentTime,
       effectivePct: 0,
       shouldUnlock: false,
       reachedFullWatch: false,
@@ -164,7 +172,15 @@ export function advanceNativeVideoWatchTick(
   }
 
   const rate = Math.min(2, Math.max(0.5, Number.isFinite(playbackRate) ? playbackRate : 1));
-  const nextWatchedSeconds = watchedSeconds + rate;
+
+  let increment = rate;
+  if (previousTime !== undefined && Number.isFinite(previousTime)) {
+    const delta = currentTime - previousTime;
+    const maxValidDelta = Math.max(2.5, rate * 2.5);
+    increment = delta > 0 && delta <= maxValidDelta ? delta : 0;
+  }
+
+  const nextWatchedSeconds = Math.min(duration, watchedSeconds + increment);
   const positionPct = Math.min(100, Math.round((currentTime / duration) * 100));
   const watchedPct = Math.min(100, Math.round((nextWatchedSeconds / duration) * 100));
   const effectivePct = Math.min(positionPct, watchedPct);
@@ -177,6 +193,7 @@ export function advanceNativeVideoWatchTick(
   return {
     shouldAdvance: true,
     nextWatchedSeconds,
+    nextPreviousTime: safeCurrentTime,
     effectivePct,
     shouldUnlock,
     reachedFullWatch,

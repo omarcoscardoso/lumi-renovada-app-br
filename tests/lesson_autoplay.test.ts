@@ -305,6 +305,52 @@ describe('Autoplay de Aulas (LmsTrainingPlayer)', () => {
     expect(shouldUnlockOnNativeVideoEnded({ duration: 100, watchedSeconds: 80 })).toBe(true);
   });
 
+  it('deve manter sincronia 1:1 com o vídeo via delta de onTimeUpdate mesmo com pausas/buffering e ignorar saltos', () => {
+    const duration = 60;
+    let watched = 0;
+    let prevTime = 0;
+    let maxPct = 0;
+
+    // Simula reprodução contínua de 0s a 60s em eventos de 0.25s (4Hz)
+    for (let t = 0.25; t <= duration; t += 0.25) {
+      const tick = advanceNativeVideoWatchTick({
+        currentTime: t,
+        previousTime: prevTime,
+        duration,
+        watchedSeconds: watched,
+        isPlaying: true,
+        isDocumentHidden: false,
+      });
+      watched = tick.nextWatchedSeconds;
+      prevTime = tick.nextPreviousTime;
+      maxPct = Math.max(maxPct, tick.effectivePct);
+
+      if (t === 30) {
+        expect(maxPct).toBe(50);
+      }
+      if (t === 48) {
+        expect(maxPct).toBe(80);
+        expect(tick.shouldUnlock).toBe(true);
+      }
+    }
+
+    expect(watched).toBeCloseTo(60, 2);
+    expect(maxPct).toBe(100);
+
+    // Simula salto (scrubbing) de 5s direto para 55s: delta de 50s é ignorado
+    const scrubTick = advanceNativeVideoWatchTick({
+      currentTime: 55,
+      previousTime: 5,
+      duration,
+      watchedSeconds: 5,
+      isPlaying: true,
+      isDocumentHidden: false,
+    });
+    expect(scrubTick.nextWatchedSeconds).toBe(5);
+    expect(scrubTick.effectivePct).toBe(8);
+    expect(scrubTick.shouldUnlock).toBe(false);
+  });
+
   it('deve extrair corretamente o fileId e gerar URL de stream do Google Drive', () => {
     const fileId = '1A2b3C4d5E6f7G8h9I0jK';
     expect(extractGoogleDriveFileId(`https://drive.google.com/file/d/${fileId}/view?usp=sharing`)).toBe(fileId);
