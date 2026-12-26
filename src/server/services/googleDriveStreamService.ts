@@ -1,5 +1,54 @@
 export const GOOGLE_DRIVE_FILE_ID_PATTERN = /^[a-zA-Z0-9_-]{10,100}$/;
 
+/**
+ * Cloud Run enforces a 32 MiB HTTP/1.1 response size limit.
+ * Capping every Range request to 4 MiB keeps every 206 Partial Content chunk
+ * well under that limit while allowing fast startup and instant seeking.
+ */
+export const MAX_STREAM_CHUNK_BYTES = 4 * 1024 * 1024;
+
+export function clampRangeHeader(
+  rangeHeader?: string,
+  maxChunkBytes: number = MAX_STREAM_CHUNK_BYTES
+): string {
+  const safeChunk = Math.max(1024, Math.floor(maxChunkBytes));
+  if (!rangeHeader || !rangeHeader.trim()) {
+    return `bytes=0-${safeChunk - 1}`;
+  }
+
+  const trimmed = rangeHeader.trim();
+
+  // Suffix range: bytes=-5000
+  const suffixMatch = trimmed.match(/^bytes=-(\d+)$/i);
+  if (suffixMatch) {
+    const suffix = Number(suffixMatch[1]);
+    if (Number.isFinite(suffix) && suffix > 0) {
+      return `bytes=-${Math.min(suffix, safeChunk)}`;
+    }
+    return `bytes=0-${safeChunk - 1}`;
+  }
+
+  // Standard range: bytes=START- or bytes=START-END
+  const rangeMatch = trimmed.match(/^bytes=(\d+)-(\d*)$/i);
+  if (rangeMatch) {
+    const start = Number(rangeMatch[1]);
+    const rawEnd = rangeMatch[2] ? Number(rangeMatch[2]) : null;
+    if (!Number.isFinite(start) || start < 0) {
+      return `bytes=0-${safeChunk - 1}`;
+    }
+    const maxEnd = start + safeChunk - 1;
+    if (rawEnd === null || !Number.isFinite(rawEnd)) {
+      return `bytes=${start}-${maxEnd}`;
+    }
+    if (rawEnd < start) {
+      return `bytes=${start}-${maxEnd}`;
+    }
+    return `bytes=${start}-${Math.min(rawEnd, maxEnd)}`;
+  }
+
+  return `bytes=0-${safeChunk - 1}`;
+}
+
 const ALLOWED_DRIVE_HOSTS = new Set([
   'drive.usercontent.google.com',
   'drive.google.com',
@@ -95,7 +144,9 @@ export class GoogleDriveStreamService {
     const headers: Record<string, string> = {
       'User-Agent': 'Mozilla/5.0 (compatible; LumiLMSStream/1.0)',
     };
-    if (rangeHeader && /^bytes=\d*-\d*(,\s*\d*-\d*)*$/i.test(rangeHeader.trim())) {
+    if (method === 'GET') {
+      headers['Range'] = clampRangeHeader(rangeHeader);
+    } else if (rangeHeader && /^bytes=\d*-\d*(,\s*\d*-\d*)*$/i.test(rangeHeader.trim())) {
       headers['Range'] = rangeHeader.trim();
     }
 
