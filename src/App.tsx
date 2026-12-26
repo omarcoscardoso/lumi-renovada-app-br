@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { BrowserRouter, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { allChapters, bookInfo } from './data/bookData';
 import { BookSummary, Chapter, StoredBook } from './data/bookTypes';
@@ -94,6 +94,7 @@ function LibraryApp({
   onRegisterProgressLoaded: (fn: (remoteMap: ReadChaptersMap) => void) => void;
 }) {
   const { user, loading, openLoginModal, syncReadingProgressToAccount } = useAuth();
+  const prevUserIdRef = useRef<string | null>(null);
 
   // Collapsible sidebar state persisted in localStorage
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
@@ -294,7 +295,8 @@ function LibraryApp({
           setActiveTraining((prev) =>
             prev?.id === found.id && prev.lessons && prev.lessons.length > 0 ? prev : found
           );
-        } else if (user) {
+        }
+        if (user && (!found || !found.lessons || found.lessons.length === 0)) {
           fetch(`/api/trainings/${encodeURIComponent(trainingId)}`, { credentials: 'include' })
             .then((res) => (res.ok ? res.json() : null))
             .then((data) => {
@@ -477,18 +479,25 @@ function LibraryApp({
   }, [fetchLibrary, fetchTrainings]);
 
   useEffect(() => {
+    if (loading) return;
+
     if (user) {
+      prevUserIdRef.current = user.id;
       fetchBookmarks();
       fetchCertificates();
       fetchTrainings();
     } else {
+      const wasLoggedIn = prevUserIdRef.current !== null;
+      prevUserIdRef.current = null;
       setBookmarkedIds([]);
       setCertificates([]);
-      if (currentView !== 'lms-home') {
+      // Redireciona para a home apenas quando o usuário faz logout explícito,
+      // preservando deep-links (ex.: /treinamentos/:id) durante o carregamento e antes do login.
+      if (wasLoggedIn && currentView !== 'lms-home') {
         navigateToView('lms-home');
       }
     }
-  }, [user, fetchBookmarks, fetchCertificates, fetchTrainings, currentView]);
+  }, [user, loading, fetchBookmarks, fetchCertificates, fetchTrainings, currentView, navigateToView]);
 
   const handleToggleBookmark = async (trainingId: string) => {
     try {
@@ -1157,6 +1166,13 @@ function LibraryApp({
                   onOpenCertificates={() => navigateToView('lms-certificates')}
                   theme={theme}
                 />
+              )}
+
+              {currentView === 'lms-player' && !activeTraining && (
+                <div className="flex flex-col items-center justify-center py-24 gap-3 text-slate-400">
+                  <Loader2 className="w-8 h-8 animate-spin text-blue-500" />
+                  <p className="text-sm font-outfit font-semibold">Carregando treinamento...</p>
+                </div>
               )}
 
               {currentView === 'bookshelf' && (
