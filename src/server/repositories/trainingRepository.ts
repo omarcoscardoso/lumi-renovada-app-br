@@ -34,6 +34,7 @@ export interface ITrainingRepository {
   addLesson(trainingId: string, data: Partial<TrainingLesson>): TrainingLesson;
   updateLesson(trainingId: string, lessonId: string, data: Partial<TrainingLesson>): TrainingLesson | null;
   deleteLesson(trainingId: string, lessonId: string): boolean;
+  hasLessonWithGoogleDriveFileId?(fileId: string): boolean;
 
   toggleLessonProgress(
     userId: string,
@@ -1130,6 +1131,21 @@ export class SqliteTrainingRepository implements ITrainingRepository {
       return true;
     }
     return false;
+  }
+
+  hasLessonWithGoogleDriveFileId(fileId: string): boolean {
+    if (!fileId) return false;
+    const rows = this.db
+      .prepare('SELECT video_url FROM training_lessons WHERE video_url LIKE ?')
+      .all(`%${fileId}%`) as Array<{ video_url: string }>;
+
+    return rows.some((row) => {
+      const url = String(row.video_url || '');
+      return (
+        url.includes(`/file/d/${fileId}`) ||
+        url.includes(`id=${fileId}`)
+      );
+    });
   }
 
   toggleLessonProgress(

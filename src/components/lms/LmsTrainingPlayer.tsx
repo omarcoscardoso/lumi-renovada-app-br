@@ -31,10 +31,12 @@ import { BookSummary } from '../../data/bookTypes';
 import { ReaderTheme } from '../Navbar';
 import {
   getEmbedVideoUrl,
+  getGoogleDriveStreamUrl,
   isDirectVideoUrl,
 } from '../../utils/videoEmbed';
 import {
   AUTOPLAY_COUNTDOWN_SECONDS,
+  advanceNativeVideoWatchTick,
   getNextLesson,
   getStoredAutoplayPreference,
   hasLessonReachedFullWatch,
@@ -42,6 +44,7 @@ import {
   shouldCountDwellTime,
   shouldStartAutoplayCountdown,
   shouldTriggerAutoComplete,
+  shouldUnlockOnNativeVideoEnded,
 } from '../../utils/lessonAutoplay';
 import { useAuth } from '../../context/AuthContext';
 import { formatWorkload } from '../../utils/workloadFormat';
@@ -116,11 +119,15 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
   const [isUnlocked, setIsUnlocked] = useState<boolean>(false);
   const [isPausedByInactivity, setIsPausedByInactivity] = useState<boolean>(false);
   const [hasDrivePlaybackStarted, setHasDrivePlaybackStarted] = useState<boolean>(false);
+  const [driveStreamFailedLessonId, setDriveStreamFailedLessonId] = useState<string | null>(null);
+  const [hasNativeVideoStarted, setHasNativeVideoStarted] = useState<boolean>(false);
+  const [isNativeVideoPaused, setIsNativeVideoPaused] = useState<boolean>(false);
   const [reachedFullWatchLessonId, setReachedFullWatchLessonId] = useState<string | null>(null);
   const [autoplayEnabled, setAutoplayEnabled] = useState<boolean>(() => getStoredAutoplayPreference());
   const [autoplayCountdown, setAutoplayCountdown] = useState<number | null>(null);
   const [shouldAutoplayVideo, setShouldAutoplayVideo] = useState<boolean>(false);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const ytPlayerRef = useRef<any>(null);
   const ytApiConnectedRef = useRef<boolean>(false);
   const watchSecondsRef = useRef<number>(0);
@@ -176,8 +183,75 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
     setReachedFullWatchLessonId(null);
     setAutoplayCountdown(null);
     setHasDrivePlaybackStarted(false);
+    setDriveStreamFailedLessonId(null);
+    setHasNativeVideoStarted(false);
+    setIsNativeVideoPaused(false);
     autoCompleteRequestedLessonIdRef.current = null;
   }, [activeLesson?.id]);
+
+  const isDirect = activeLesson ? isDirectVideoUrl(activeLesson.videoUrl) : false;
+  const driveStreamUrl =
+    activeLesson && activeLesson.videoType === 'google_drive' && !isDirect
+      ? getGoogleDriveStreamUrl(activeLesson.videoUrl)
+      : null;
+  const useDriveNativeStream = Boolean(
+    activeLesson &&
+      activeLesson.videoType === 'google_drive' &&
+      driveStreamUrl &&
+      driveStreamFailedLessonId !== activeLesson.id
+  );
+  const useNativeVideo = isDirect || useDriveNativeStream;
+
+  const stopNativeAuditInterval = () => {
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
+  };
+
+  const startNativeAuditInterval = () => {
+    if (!activeLesson || activeLesson.isCompleted) return;
+    if (intervalRef.current) return;
+
+    intervalRef.current = setInterval(() => {
+      const video = videoRef.current;
+      if (!video || video.paused || video.ended || video.readyState < 2) {
+        stopNativeAuditInterval();
+        return;
+      }
+
+      if (document.hidden) {
+        setIsPausedByInactivity(true);
+        return;
+      }
+
+      setIsPausedByInactivity(false);
+      const tick = advanceNativeVideoWatchTick({
+        currentTime: video.currentTime,
+        duration: video.duration,
+        watchedSeconds: watchSecondsRef.current,
+        playbackRate: video.playbackRate,
+        isPlaying: !video.paused && !video.ended,
+        isDocumentHidden: document.hidden,
+      });
+
+      if (!tick.shouldAdvance) return;
+
+      watchSecondsRef.current = tick.nextWatchedSeconds;
+      setWatchPercent((prev) => Math.max(prev, tick.effectivePct));
+
+      if (tick.shouldUnlock) {
+        setIsUnlocked(true);
+      }
+
+      if (tick.reachedFullWatch) {
+        setWatchPercent(100);
+        setIsUnlocked(true);
+        setReachedFullWatchLessonId(activeLesson.id);
+        stopNativeAuditInterval();
+      }
+    }, 1000);
+  };
 
   // Target dwell time: e.g. 50% da duração da aula (clamped entre 20s e 300s)
   const targetDwellSeconds = useMemo(() => {
@@ -201,6 +275,8 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
     setDwellSeconds(0);
     setIsPausedByInactivity(false);
     setHasDrivePlaybackStarted(false);
+    setHasNativeVideoStarted(false);
+    setIsNativeVideoPaused(false);
     watchSecondsRef.current = 0;
     ytApiConnectedRef.current = false;
 
@@ -209,9 +285,26 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
       intervalRef.current = null;
     }
 
-    // Vídeos diretos (MP4/WebM) são rastreados via eventos nativos da tag <video>
-    if (isDirectVideoUrl(activeLesson.videoUrl)) {
-      return;
+    // Vídeos diretos (MP4/WebM) e streams do Google Drive via <video> nativo
+    // são rastreados em tempo real pelos eventos onPlay / onPause / onEnded da tag <video>
+    if (useNativeVideo) {
+      const handleNativeVisibility = () => {
+        const video = videoRef.current;
+        if (video && !video.paused && !video.ended) {
+          setIsPausedByInactivity(document.hidden);
+        } else if (!document.hidden) {
+          setIsPausedByInactivity(false);
+        }
+      };
+
+      document.addEventListener('visibilitychange', handleNativeVisibility);
+      return () => {
+        document.removeEventListener('visibilitychange', handleNativeVisibility);
+        if (intervalRef.current) {
+          clearInterval(intervalRef.current);
+          intervalRef.current = null;
+        }
+      };
     }
 
     // 1. YouTube Tracking via IFrame Player API
@@ -434,7 +527,7 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
         intervalRef.current = null;
       }
     };
-  }, [activeLesson?.id, activeLesson?.isCompleted, activeLesson?.videoType, activeLesson?.videoUrl, activeLesson?.durationMinutes, targetDwellSeconds]);
+  }, [activeLesson?.id, activeLesson?.isCompleted, activeLesson?.videoType, activeLesson?.videoUrl, activeLesson?.durationMinutes, targetDwellSeconds, useNativeVideo]);
 
   const handleToggleComplete = async (
     lessonId: string,
@@ -458,12 +551,19 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
         ? 'admin_manual'
         : target.videoType === 'youtube' && effectiveWatchPercent >= 80
         ? 'youtube_api'
+        : useNativeVideo && effectiveWatchPercent >= 80
+        ? 'html5_video_api'
         : 'active_dwell_timer';
 
-      const durationSeconds = (target.durationMinutes || 10) * 60;
-      const secondsWatched = target.videoType === 'youtube'
-        ? Math.round(watchSecondsRef.current || (durationSeconds * (effectiveWatchPercent / 100)))
-        : Math.max(dwellSeconds, Math.round(watchSecondsRef.current || 0));
+      const nativeDuration =
+        useNativeVideo && videoRef.current && Number.isFinite(videoRef.current.duration) && videoRef.current.duration > 0
+          ? Math.round(videoRef.current.duration)
+          : null;
+      const durationSeconds = nativeDuration ?? (target.durationMinutes || 10) * 60;
+      const secondsWatched =
+        target.videoType === 'youtube' || useNativeVideo
+          ? Math.round(watchSecondsRef.current || (durationSeconds * (effectiveWatchPercent / 100)))
+          : Math.max(dwellSeconds, Math.round(watchSecondsRef.current || 0));
 
       const res = await onToggleLessonProgress(lessonId, {
         secondsWatched,
@@ -609,7 +709,7 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
         autoplay: shouldAutoplayVideo,
       })
     : '';
-  const isDirect = activeLesson ? isDirectVideoUrl(activeLesson.videoUrl) : false;
+  const nativeVideoSrc = isDirect ? embedUrl : useDriveNativeStream ? driveStreamUrl! : '';
 
   const totalCompleted = lessons.filter((l) => l.isCompleted).length;
   const progressPercent =
@@ -805,28 +905,60 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
             }`}
           >
             {activeLesson ? (
-              isDirect ? (
+              useNativeVideo && nativeVideoSrc ? (
                 <video
-                  key={embedUrl}
+                  ref={videoRef}
+                  key={nativeVideoSrc}
+                  src={nativeVideoSrc}
                   controls
-                  autoPlay
+                  playsInline
+                  preload="metadata"
+                  autoPlay={shouldAutoplayVideo}
                   className="w-full h-full object-contain bg-black"
-                  onTimeUpdate={(e) => {
+                  onPlay={() => {
+                    setHasNativeVideoStarted(true);
+                    setIsNativeVideoPaused(false);
+                    setIsPausedByInactivity(false);
+                    startNativeAuditInterval();
+                  }}
+                  onPause={(e) => {
+                    stopNativeAuditInterval();
                     const video = e.currentTarget;
-                    if (video.duration > 0) {
-                      watchSecondsRef.current = Math.round(video.currentTime);
-                      const pct = Math.min(99, Math.round((video.currentTime / video.duration) * 100));
-                      setWatchPercent((prev) => Math.max(prev, pct));
-                      if (pct >= 80) setIsUnlocked(true);
+                    if (!video.ended && !activeLesson.isCompleted) {
+                      setIsNativeVideoPaused(true);
                     }
                   }}
-                  onEnded={() => {
-                    setWatchPercent(100);
-                    setIsUnlocked(true);
-                    setReachedFullWatchLessonId(activeLesson.id);
+                  onWaiting={() => {
+                    stopNativeAuditInterval();
+                  }}
+                  onPlaying={() => {
+                    setHasNativeVideoStarted(true);
+                    setIsNativeVideoPaused(false);
+                    setIsPausedByInactivity(false);
+                    startNativeAuditInterval();
+                  }}
+                  onEnded={(e) => {
+                    stopNativeAuditInterval();
+                    setIsNativeVideoPaused(false);
+                    const video = e.currentTarget;
+                    if (
+                      shouldUnlockOnNativeVideoEnded({
+                        duration: video.duration,
+                        watchedSeconds: watchSecondsRef.current,
+                      })
+                    ) {
+                      setWatchPercent(100);
+                      setIsUnlocked(true);
+                      setReachedFullWatchLessonId(activeLesson.id);
+                    }
+                  }}
+                  onError={() => {
+                    stopNativeAuditInterval();
+                    if (useDriveNativeStream && activeLesson) {
+                      setDriveStreamFailedLessonId(activeLesson.id);
+                    }
                   }}
                 >
-                  <source src={embedUrl} />
                   Seu navegador não suporta reprodução direta deste vídeo.
                 </video>
               ) : embedUrl ? (
@@ -1074,6 +1206,8 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                           ? `Verificação via ${
                               activeLesson.auditInfo.verifiedVia === 'youtube_api'
                                 ? 'YouTube Player API'
+                                : activeLesson.auditInfo.verifiedVia === 'html5_video_api'
+                                ? 'Player de Vídeo HTML5'
                                 : activeLesson.auditInfo.verifiedVia === 'admin_manual'
                                 ? 'Liberação Manual (Admin)'
                                 : 'Presença Ativa'
@@ -1107,6 +1241,12 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                         <p className={`text-[11px] line-clamp-2 sm:line-clamp-none ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
                           {activeLesson.videoType === 'youtube'
                             ? 'Assista ao vídeo no player acima (mínimo 80%) para liberar a conclusão.'
+                            : useNativeVideo
+                            ? !hasNativeVideoStarted
+                              ? 'Dê play no vídeo acima para iniciar a contagem da auditoria de visualização.'
+                              : isNativeVideoPaused
+                              ? 'Vídeo pausado. Retome a reprodução para continuar a auditoria (mínimo 80%).'
+                              : 'Assista ao vídeo no player acima (mínimo 80%) para liberar a conclusão.'
                             : activeLesson.videoType === 'google_drive' && !hasDrivePlaybackStarted && Boolean(embedUrl)
                             ? 'Dê play no vídeo acima para iniciar a contagem da auditoria de visualização.'
                             : 'Mantenha a aula aberta e ativa nesta aba para liberar a conclusão.'}
@@ -1129,6 +1269,10 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                       >
                         {isUnlocked
                           ? 'Desbloqueado'
+                          : useNativeVideo && !hasNativeVideoStarted
+                          ? 'Aguardando Play'
+                          : useNativeVideo && isNativeVideoPaused
+                          ? 'Pausado'
                           : activeLesson.videoType === 'google_drive' && !hasDrivePlaybackStarted && Boolean(embedUrl)
                           ? 'Aguardando Play'
                           : 'Mínimo 80%'}
@@ -1151,6 +1295,14 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                       style={{ width: `${Math.min(100, Math.max(watchPercent, isUnlocked ? 100 : 0))}%` }}
                     />
                   </div>
+
+                  {/* Aviso se o vídeo nativo estiver pausado */}
+                  {useNativeVideo && isNativeVideoPaused && !isPausedByInactivity && (
+                    <div className="flex items-center gap-2 text-[11px] text-amber-400 bg-amber-500/10 border border-amber-500/20 px-3 py-1.5 rounded-xl">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      <span>Vídeo pausado. A contagem da auditoria está parada até você retomar o vídeo.</span>
+                    </div>
+                  )}
 
                   {/* Aviso se a aba estiver em segundo plano */}
                   {isPausedByInactivity && (

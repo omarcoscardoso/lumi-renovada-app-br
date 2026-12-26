@@ -1,5 +1,5 @@
 export type VideoType = 'youtube' | 'google_drive';
-export type VerificationMethod = 'youtube_api' | 'active_dwell_timer' | 'admin_manual';
+export type VerificationMethod = 'youtube_api' | 'html5_video_api' | 'active_dwell_timer' | 'admin_manual';
 
 export interface LessonWatchAudit {
   id: string;

@@ -1,5 +1,10 @@
 import { Router, Request, Response } from 'express';
+import { Readable } from 'node:stream';
 import { ITrainingRepository } from '../repositories/trainingRepository';
+import {
+  GoogleDriveStreamService,
+  isValidGoogleDriveFileId,
+} from '../services/googleDriveStreamService';
 
 interface AuthMiddlewareMap {
   requireAuth: (req: Request, res: Response, next: () => void) => void;
@@ -8,7 +13,8 @@ interface AuthMiddlewareMap {
 
 export function createTrainingRouter(
   repo: ITrainingRepository,
-  auth: AuthMiddlewareMap
+  auth: AuthMiddlewareMap,
+  driveStreamService: GoogleDriveStreamService = new GoogleDriveStreamService()
 ): Router {
   const router = Router();
 
@@ -137,6 +143,95 @@ export function createTrainingRouter(
       res.status(500).json({ error: 'Falha ao buscar dados de aprendizado.' });
     }
   });
+
+  // 1g. Authenticated Google Drive video stream proxy (supports HTTP Range for native <video> audit)
+  const handleDriveStream = async (req: any, res: Response) => {
+    const fileId = String(req.params.fileId || '').trim();
+    if (!isValidGoogleDriveFileId(fileId)) {
+      return res.status(400).json({ error: 'ID de arquivo do Google Drive inválido.' });
+    }
+
+    const isAdmin = req.user?.role === 'admin';
+    if (
+      !isAdmin &&
+      typeof repo.hasLessonWithGoogleDriveFileId === 'function' &&
+      !repo.hasLessonWithGoogleDriveFileId(fileId)
+    ) {
+      return res.status(404).json({ error: 'Vídeo do Google Drive não vinculado a nenhuma aula.' });
+    }
+
+    const controller = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) {
+        controller.abort();
+      }
+    };
+    req.on('close', onClose);
+
+    try {
+      const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : undefined;
+      const method = req.method === 'HEAD' ? 'HEAD' : 'GET';
+
+      const streamResult = await driveStreamService.openStream({
+        fileId,
+        rangeHeader,
+        method,
+        signal: controller.signal,
+      });
+
+      if (!streamResult.ok || 'error' in streamResult) {
+        if (res.headersSent || controller.signal.aborted) {
+          return;
+        }
+        const errResult = streamResult as { status: number; error: string; fallbackToEmbed: boolean };
+        return res.status(errResult.status).json({
+          error: errResult.error,
+          fallbackToEmbed: errResult.fallbackToEmbed,
+        });
+      }
+
+      res.status(streamResult.status);
+      res.setHeader('Content-Type', streamResult.contentType);
+      res.setHeader('Accept-Ranges', streamResult.acceptRanges);
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      if (streamResult.contentLength) {
+        res.setHeader('Content-Length', streamResult.contentLength);
+      }
+      if (streamResult.contentRange) {
+        res.setHeader('Content-Range', streamResult.contentRange);
+      }
+
+      if (method === 'HEAD' || !streamResult.body) {
+        return res.end();
+      }
+
+      const nodeStream = Readable.fromWeb(streamResult.body as any);
+      nodeStream.on('error', () => {
+        if (!res.headersSent) {
+          res.status(502).end();
+        } else {
+          res.destroy();
+        }
+      });
+      res.on('close', () => {
+        nodeStream.destroy();
+      });
+      nodeStream.pipe(res);
+    } catch (err) {
+      if (!res.headersSent && !controller.signal.aborted) {
+        console.error('[Trainings] Erro no proxy de stream do Google Drive:', err);
+        res.status(502).json({
+          error: 'Falha ao reproduzir vídeo do Google Drive.',
+          fallbackToEmbed: true,
+        });
+      }
+    } finally {
+      req.off('close', onClose);
+    }
+  };
+
+  router.head('/drive-stream/:fileId', auth.requireAuth, handleDriveStream);
+  router.get('/drive-stream/:fileId', auth.requireAuth, handleDriveStream);
 
   // 2. Get training details by ID (including lessons and progress - Requires authenticated student; drafts visible only to admin)
   router.get('/:id', auth.requireAuth, (req: any, res) => {
