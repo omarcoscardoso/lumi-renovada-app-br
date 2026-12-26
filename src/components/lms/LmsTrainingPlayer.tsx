@@ -128,6 +128,7 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
   const [shouldAutoplayVideo, setShouldAutoplayVideo] = useState<boolean>(false);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const lastVideoTimeRef = useRef<number>(0);
   const ytPlayerRef = useRef<any>(null);
   const ytApiConnectedRef = useRef<boolean>(false);
   const watchSecondsRef = useRef<number>(0);
@@ -202,55 +203,48 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
   );
   const useNativeVideo = isDirect || useDriveNativeStream;
 
-  const stopNativeAuditInterval = () => {
-    if (intervalRef.current) {
-      clearInterval(intervalRef.current);
-      intervalRef.current = null;
-    }
-  };
-
-  const startNativeAuditInterval = () => {
+  const handleNativeVideoTimeUpdate = (video: HTMLVideoElement) => {
     if (!activeLesson || activeLesson.isCompleted) return;
-    if (intervalRef.current) return;
+    if (video.paused || video.ended) {
+      lastVideoTimeRef.current = video.currentTime;
+      return;
+    }
 
-    intervalRef.current = setInterval(() => {
-      const video = videoRef.current;
-      if (!video || video.paused || video.ended || video.readyState < 2) {
-        stopNativeAuditInterval();
-        return;
-      }
+    if (document.hidden) {
+      setIsPausedByInactivity(true);
+      lastVideoTimeRef.current = video.currentTime;
+      return;
+    }
 
-      if (document.hidden) {
-        setIsPausedByInactivity(true);
-        return;
-      }
+    setIsPausedByInactivity(false);
+    setHasNativeVideoStarted(true);
+    setIsNativeVideoPaused(false);
 
-      setIsPausedByInactivity(false);
-      const tick = advanceNativeVideoWatchTick({
-        currentTime: video.currentTime,
-        duration: video.duration,
-        watchedSeconds: watchSecondsRef.current,
-        playbackRate: video.playbackRate,
-        isPlaying: !video.paused && !video.ended,
-        isDocumentHidden: document.hidden,
-      });
+    const tick = advanceNativeVideoWatchTick({
+      currentTime: video.currentTime,
+      previousTime: lastVideoTimeRef.current,
+      duration: video.duration,
+      watchedSeconds: watchSecondsRef.current,
+      playbackRate: video.playbackRate,
+      isPlaying: !video.paused && !video.ended,
+      isDocumentHidden: document.hidden,
+    });
 
-      if (!tick.shouldAdvance) return;
+    lastVideoTimeRef.current = tick.nextPreviousTime;
+    if (!tick.shouldAdvance) return;
 
-      watchSecondsRef.current = tick.nextWatchedSeconds;
-      setWatchPercent((prev) => Math.max(prev, tick.effectivePct));
+    watchSecondsRef.current = tick.nextWatchedSeconds;
+    setWatchPercent((prev) => Math.max(prev, tick.effectivePct));
 
-      if (tick.shouldUnlock) {
-        setIsUnlocked(true);
-      }
+    if (tick.shouldUnlock) {
+      setIsUnlocked(true);
+    }
 
-      if (tick.reachedFullWatch) {
-        setWatchPercent(100);
-        setIsUnlocked(true);
-        setReachedFullWatchLessonId(activeLesson.id);
-        stopNativeAuditInterval();
-      }
-    }, 1000);
+    if (tick.reachedFullWatch) {
+      setWatchPercent(100);
+      setIsUnlocked(true);
+      setReachedFullWatchLessonId(activeLesson.id);
+    }
   };
 
   // Target dwell time: e.g. 50% da duração da aula (clamped entre 20s e 300s)
@@ -278,6 +272,7 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
     setHasNativeVideoStarted(false);
     setIsNativeVideoPaused(false);
     watchSecondsRef.current = 0;
+    lastVideoTimeRef.current = 0;
     ytApiConnectedRef.current = false;
 
     if (intervalRef.current) {
@@ -915,32 +910,43 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                   preload="metadata"
                   autoPlay={shouldAutoplayVideo}
                   className="w-full h-full object-contain bg-black"
-                  onPlay={() => {
+                  onPlay={(e) => {
+                    lastVideoTimeRef.current = e.currentTarget.currentTime;
                     setHasNativeVideoStarted(true);
                     setIsNativeVideoPaused(false);
                     setIsPausedByInactivity(false);
-                    startNativeAuditInterval();
+                  }}
+                  onPlaying={(e) => {
+                    lastVideoTimeRef.current = e.currentTarget.currentTime;
+                    setHasNativeVideoStarted(true);
+                    setIsNativeVideoPaused(false);
+                    setIsPausedByInactivity(false);
                   }}
                   onPause={(e) => {
-                    stopNativeAuditInterval();
                     const video = e.currentTarget;
+                    lastVideoTimeRef.current = video.currentTime;
                     if (!video.ended && !activeLesson.isCompleted) {
                       setIsNativeVideoPaused(true);
                     }
                   }}
-                  onWaiting={() => {
-                    stopNativeAuditInterval();
+                  onSeeking={(e) => {
+                    lastVideoTimeRef.current = e.currentTarget.currentTime;
                   }}
-                  onPlaying={() => {
-                    setHasNativeVideoStarted(true);
-                    setIsNativeVideoPaused(false);
-                    setIsPausedByInactivity(false);
-                    startNativeAuditInterval();
+                  onTimeUpdate={(e) => {
+                    handleNativeVideoTimeUpdate(e.currentTarget);
                   }}
                   onEnded={(e) => {
-                    stopNativeAuditInterval();
-                    setIsNativeVideoPaused(false);
                     const video = e.currentTarget;
+                    setIsNativeVideoPaused(false);
+                    // Contabiliza eventual fração final entre o último timeupdate e o fim do vídeo
+                    if (!document.hidden && Number.isFinite(video.duration) && video.duration > 0) {
+                      const rate = Math.min(2, Math.max(0.5, video.playbackRate || 1));
+                      const finalDelta = video.duration - lastVideoTimeRef.current;
+                      if (finalDelta > 0 && finalDelta <= Math.max(2.5, rate * 2.5)) {
+                        watchSecondsRef.current = Math.min(video.duration, watchSecondsRef.current + finalDelta);
+                      }
+                    }
+                    lastVideoTimeRef.current = video.duration || video.currentTime;
                     if (
                       shouldUnlockOnNativeVideoEnded({
                         duration: video.duration,
@@ -953,7 +959,6 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                     }
                   }}
                   onError={() => {
-                    stopNativeAuditInterval();
                     if (useDriveNativeStream && activeLesson) {
                       setDriveStreamFailedLessonId(activeLesson.id);
                     }
