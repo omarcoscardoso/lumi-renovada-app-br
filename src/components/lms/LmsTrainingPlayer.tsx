@@ -48,6 +48,7 @@ import {
 } from '../../utils/lessonAutoplay';
 import { useAuth } from '../../context/AuthContext';
 import { formatWorkload } from '../../utils/workloadFormat';
+import { getTrainingShareUrl } from '../../utils/trainingShare';
 
 function loadYouTubeApi(): Promise<void> {
   if (typeof window === 'undefined') return Promise.resolve();
@@ -112,6 +113,8 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
   const [isUpdating, setIsUpdating] = useState(false);
   const [issuedCert, setIssuedCert] = useState<UserCertificate | null>(null);
   const [sidebarTab, setSidebarTab] = useState<'lessons' | 'about'>('lessons');
+  const [shareCopied, setShareCopied] = useState(false);
+  const shareResetTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Audit & Watch Tracking States
   const [watchPercent, setWatchPercent] = useState<number>(0);
@@ -672,6 +675,73 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
 
   const handleCancelAutoplayCountdown = () => {
     setAutoplayCountdown(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (shareResetTimeoutRef.current) {
+        clearTimeout(shareResetTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  const handleShareCourse = async () => {
+    const shareUrl = getTrainingShareUrl(currentTraining.id);
+    const isMobileTouch =
+      typeof navigator !== 'undefined' &&
+      navigator.maxTouchPoints > 0 &&
+      /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent || '');
+
+    if (isMobileTouch && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: currentTraining.title,
+          text: `Confira o curso "${currentTraining.title}" no Lumi:`,
+          url: shareUrl,
+        });
+        return;
+      } catch (err: any) {
+        if (err?.name === 'AbortError') {
+          return;
+        }
+      }
+    }
+
+    let copied = false;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+
+    if (!copied && typeof document !== 'undefined') {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = shareUrl;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(textarea);
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (copied) {
+      setShareCopied(true);
+      if (shareResetTimeoutRef.current) {
+        clearTimeout(shareResetTimeoutRef.current);
+      }
+      shareResetTimeoutRef.current = setTimeout(() => {
+        setShareCopied(false);
+      }, 2500);
+    }
   };
 
   const handleSelectLesson = (lessonId: string) => {
@@ -1595,6 +1665,36 @@ export const LmsTrainingPlayer: React.FC<LmsTrainingPlayerProps> = ({
                     Aprovado ✓
                   </span>
                 )}
+              </div>
+
+              {/* Botão circular de compartilhamento do curso no topo direito */}
+              <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
+                {shareCopied && (
+                  <span
+                    role="status"
+                    aria-live="polite"
+                    className="px-2.5 py-1 rounded-full text-[10px] font-bold font-outfit bg-emerald-500/95 text-slate-950 shadow-lg border border-emerald-300 whitespace-nowrap"
+                  >
+                    Link copiado!
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={handleShareCourse}
+                  aria-label="Compartilhar link deste curso"
+                  title={shareCopied ? 'Link do curso copiado!' : 'Compartilhar curso'}
+                  className={`w-9 h-9 rounded-full flex items-center justify-center backdrop-blur-md border shadow-lg transition-all cursor-pointer active:scale-95 ${
+                    shareCopied
+                      ? 'bg-emerald-500/90 border-emerald-300 text-slate-950'
+                      : 'bg-black/60 hover:bg-blue-600/90 text-white border-white/25 hover:border-blue-400/70'
+                  }`}
+                >
+                  {shareCopied ? (
+                    <Check className="w-4 h-4 stroke-[3]" />
+                  ) : (
+                    <Share2 className="w-4 h-4" />
+                  )}
+                </button>
               </div>
             </div>
 

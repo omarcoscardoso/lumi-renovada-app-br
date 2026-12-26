@@ -25,6 +25,7 @@ import { PwaProvider } from './context/PwaContext';
 import { PwaInstallBanner } from './components/pwa/PwaInstallBanner';
 import { Loader2, Check, Sparkles } from 'lucide-react';
 import { Training, UserCertificate } from './types/training';
+import { extractTrainingIdFromPath } from './utils/trainingShare';
 import { LmsNavbar } from './components/lms/LmsNavbar';
 import { LmsSidebar, LmsNavTab, UiTextScale } from './components/lms/LmsSidebar';
 import { LmsHomeScreen } from './components/lms/LmsHomeScreen';
@@ -286,12 +287,14 @@ function LibraryApp({
     } else if (path === '/certificados') {
       setCurrentView('lms-certificates');
     } else if (path.startsWith('/treinamentos/')) {
-      const trainingId = path.replace('/treinamentos/', '').trim();
+      const trainingId = extractTrainingIdFromPath(path);
       if (trainingId) {
         const found = trainings.find((t) => t.id === trainingId);
         if (found) {
-          setActiveTraining(found);
-        } else {
+          setActiveTraining((prev) =>
+            prev?.id === found.id && prev.lessons && prev.lessons.length > 0 ? prev : found
+          );
+        } else if (user) {
           fetch(`/api/trainings/${encodeURIComponent(trainingId)}`, { credentials: 'include' })
             .then((res) => (res.ok ? res.json() : null))
             .then((data) => {
@@ -340,7 +343,7 @@ function LibraryApp({
       }
       setCurrentView('reader');
     }
-  }, [location.pathname, searchParams, trainings, activeBook.id]);
+  }, [location.pathname, searchParams, trainings, activeBook.id, user?.id]);
 
   // Sync remote progress when received from user account
   useEffect(() => {
