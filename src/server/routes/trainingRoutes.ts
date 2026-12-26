@@ -161,12 +161,16 @@ export function createTrainingRouter(
     }
 
     const controller = new AbortController();
-    const onClose = () => {
+    let nodeStream: Readable | null = null;
+    const onResponseClose = () => {
       if (!res.writableEnded) {
         controller.abort();
       }
+      if (nodeStream && !nodeStream.destroyed) {
+        nodeStream.destroy();
+      }
     };
-    req.on('close', onClose);
+    res.on('close', onResponseClose);
 
     try {
       const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : undefined;
@@ -205,16 +209,13 @@ export function createTrainingRouter(
         return res.end();
       }
 
-      const nodeStream = Readable.fromWeb(streamResult.body as any);
+      nodeStream = Readable.fromWeb(streamResult.body as any);
       nodeStream.on('error', () => {
         if (!res.headersSent) {
           res.status(502).end();
-        } else {
-          res.destroy();
+        } else if (!res.writableEnded) {
+          res.end();
         }
-      });
-      res.on('close', () => {
-        nodeStream.destroy();
       });
       nodeStream.pipe(res);
     } catch (err) {
@@ -225,8 +226,6 @@ export function createTrainingRouter(
           fallbackToEmbed: true,
         });
       }
-    } finally {
-      req.off('close', onClose);
     }
   };
 

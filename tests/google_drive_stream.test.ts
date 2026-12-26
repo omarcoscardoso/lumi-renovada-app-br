@@ -5,6 +5,8 @@ import http from 'node:http';
 import express from 'express';
 import {
   GoogleDriveStreamService,
+  MAX_STREAM_CHUNK_BYTES,
+  clampRangeHeader,
   extractDriveConfirmUrl,
   isValidGoogleDriveFileId,
 } from '../src/server/services/googleDriveStreamService';
@@ -42,6 +44,27 @@ describe('Google Drive Video Stream Proxy & Auditoria Real', () => {
         </form>
       `;
       expect(extractDriveConfirmUrl(ssrfHtml, validFileId)).toBeNull();
+    });
+
+    it('deve limitar headers Range abertos ou grandes para respeitar o limite de 32 MiB do Cloud Run', () => {
+      // Sem Range: limita ao primeiro chunk (4 MiB)
+      expect(clampRangeHeader(undefined)).toBe(`bytes=0-${MAX_STREAM_CHUNK_BYTES - 1}`);
+
+      // Range aberto (bytes=0-): limita a 4 MiB
+      expect(clampRangeHeader('bytes=0-')).toBe(`bytes=0-${MAX_STREAM_CHUNK_BYTES - 1}`);
+      expect(clampRangeHeader('bytes=5000000-')).toBe(
+        `bytes=5000000-${5000000 + MAX_STREAM_CHUNK_BYTES - 1}`
+      );
+
+      // Range fechado maior que o limite: corta para 4 MiB
+      expect(clampRangeHeader('bytes=0-90000000')).toBe(`bytes=0-${MAX_STREAM_CHUNK_BYTES - 1}`);
+
+      // Range fechado menor que o limite: mantém intacto
+      expect(clampRangeHeader('bytes=100-500')).toBe('bytes=100-500');
+
+      // Suffix range (usado para ler átomo moov no final do MP4)
+      expect(clampRangeHeader('bytes=-65536')).toBe('bytes=-65536');
+      expect(clampRangeHeader('bytes=-99999999')).toBe(`bytes=-${MAX_STREAM_CHUNK_BYTES}`);
     });
   });
 
